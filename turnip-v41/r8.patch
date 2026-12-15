@@ -1,0 +1,225 @@
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index c127a1e..44c0a5c 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5298,6 +5298,33 @@ tu_push_descriptor_set_update_layout(struct tu_device *device,
+    return VK_SUCCESS;
+ }
+ 
++template <chip CHIP>
++static void
++tu_r8_bind_push_set(struct tu_cmd_buffer *cmd, VkPipelineBindPoint bind_point,
++                    VkPipelineLayout layout, uint32_t set_index,
++                    const VkDescriptorSet *desc_set)
++{
++   if constexpr (CHIP == A7XX || CHIP == A8XX) {
++      if (bind_point == VK_PIPELINE_BIND_POINT_COMPUTE ||
++          bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
++         const VkBindDescriptorSetsInfoKHR info = {
++            .sType = VK_STRUCTURE_TYPE_BIND_DESCRIPTOR_SETS_INFO_KHR,
++            .stageFlags = vk_shader_stages_from_bind_point(bind_point),
++            .layout = layout,
++            .firstSet = set_index,
++            .descriptorSetCount = 1,
++            .pDescriptorSets = desc_set,
++            .dynamicOffsetCount = 0,
++            .pDynamicOffsets = NULL,
++         };
++         tu_bind_descriptor_sets<CHIP>(cmd, &info, bind_point);
++         return;
++      }
++   }
++   vk_common_CmdBindDescriptorSets(tu_cmd_buffer_to_handle(cmd), bind_point,
++                                   layout, set_index, 1, desc_set, 0, NULL);
++}
++
+ template <chip CHIP>
+ static void
+ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
+@@ -5333,9 +5360,7 @@ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
+    set->va = set_mem.iova;
+ 
+    const VkDescriptorSet desc_set[] = { tu_descriptor_set_to_handle(set) };
+-   vk_common_CmdBindDescriptorSets(tu_cmd_buffer_to_handle(cmd), bind_point,
+-                                   info->layout, info->set, 1, desc_set, 0,
+-                                   NULL);
++   tu_r8_bind_push_set<CHIP>(cmd, bind_point, info->layout, info->set, desc_set);
+ }
+ 
+ template <chip CHIP>
+@@ -5391,6 +5416,13 @@ tu_CmdPushDescriptorSetWithTemplate2KHR(
+       return;
+    }
+ 
++   if constexpr (CHIP == A7XX || CHIP == A8XX) {
++      switch (templ->r8_kind) {
++      case tu_r8_template_kind::storage: cmd->state.a7xx_stats.storage_templates++; break;
++      case tu_r8_template_kind::plain: cmd->state.a7xx_stats.plain_templates++; break;
++      default: cmd->state.a7xx_stats.generic_templates++; break;
++      }
++   }
+    tu_update_descriptor_set_with_template<CHIP>(
+       cmd->device, set,
+       pPushDescriptorSetWithTemplateInfo->descriptorUpdateTemplate,
+@@ -5400,10 +5432,9 @@ tu_CmdPushDescriptorSetWithTemplate2KHR(
+    set->va = set_mem.iova;
+ 
+    const VkDescriptorSet desc_set[] = { tu_descriptor_set_to_handle(set) };
+-   vk_common_CmdBindDescriptorSets(
+-      tu_cmd_buffer_to_handle(cmd), templ->bind_point,
++   tu_r8_bind_push_set<CHIP>(cmd, templ->bind_point,
+       pPushDescriptorSetWithTemplateInfo->layout,
+-      pPushDescriptorSetWithTemplateInfo->set, 1, desc_set, 0, NULL);
++      pPushDescriptorSetWithTemplateInfo->set, desc_set);
+ }
+ TU_GENX(tu_CmdPushDescriptorSetWithTemplate2KHR);
+ 
+@@ -5644,16 +5675,24 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
+    VkResult end_result = vk_command_buffer_end(&cmd_buffer->vk);
+    if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
+       static uint64_t completed, binds, skipped, dwords;
++      static uint64_t storage_templates, plain_templates, generic_templates;
+       const auto &s = cmd_buffer->state.a7xx_stats;
+       p_atomic_add(&binds, s.binds);
+       p_atomic_add(&skipped, s.skipped);
+       p_atomic_add(&dwords, s.ib_dwords);
++      p_atomic_add(&storage_templates, s.storage_templates);
++      p_atomic_add(&plain_templates, s.plain_templates);
++      p_atomic_add(&generic_templates, s.generic_templates);
+       uint64_t n = p_atomic_add_return(&completed, 1);
+       if ((n & 1023) == 0)
+-         fprintf(stderr, "Turnip A%uxx R6: cb=%" PRIu64 " binds=%" PRIu64
+-                 " skipped=%" PRIu64 " ib-dwords-avoided=%" PRIu64 "\n",
++         fprintf(stderr, "Turnip A%uxx R8: cb=%" PRIu64 " binds=%" PRIu64
++                 " skipped=%" PRIu64 " ib-dwords-avoided=%" PRIu64
++                 " storage-templates=%" PRIu64 " plain-templates=%" PRIu64
++                 " generic-templates=%" PRIu64 "\n",
+                  unsigned(CHIP), n, p_atomic_read(&binds),
+-                 p_atomic_read(&skipped), p_atomic_read(&dwords));
++                 p_atomic_read(&skipped), p_atomic_read(&dwords),
++                 p_atomic_read(&storage_templates), p_atomic_read(&plain_templates),
++                 p_atomic_read(&generic_templates));
+    }
+    return end_result;
+ }
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index 538438c..fc29adf 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -413,12 +413,18 @@ tu_cs_alloc(struct tu_cs *cs,
+ 
+    /* TODO: smarter way to deal with alignment? */
+ 
+-   VkResult result = tu_cs_reserve_space(cs, count * size + (size-1));
+-   if (result != VK_SUCCESS)
+-      return result;
++   const uint32_t required = count * size + (size - 1);
++   if (cs->mode == TU_CS_MODE_SUB_STREAM && cs->status == VK_SUCCESS &&
++       cs->cur && tu_cs_get_space(cs) >= required) {
++      cs->reserved_end = cs->cur + required;
++   } else {
++      VkResult result = tu_cs_reserve_space(cs, required);
++      if (result != VK_SUCCESS)
++         return result;
++   }
+ 
+    struct tu_bo *bo = tu_cs_current_bo(cs);
+-   size_t offset = align(tu_cs_get_offset(cs), size);
++   size_t offset = align(static_cast<uint32_t>(cs->start - static_cast<uint32_t *>(bo->map)), size);
+ 
+    memory->map = static_cast<uint32_t *>(bo->map) + offset;
+    memory->iova = bo->iova + offset * sizeof(uint32_t);
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index f7f3515..a5458b1 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -1788,6 +1788,12 @@ tu_CreateDescriptorUpdateTemplate(
+    }
+ 
+    assert(j == dst_entry_count);
++   templ->r8_kind = tu_r8_template_kind::generic;
++   if (pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR)
++      templ->r8_kind = tu_r8_classify(templ->entry, templ->entry_count,
++         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
++         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
++         VK_DESCRIPTOR_TYPE_SAMPLER);
+ 
+    *pDescriptorUpdateTemplate =
+       tu_descriptor_update_template_to_handle(templ);
+@@ -1822,6 +1828,45 @@ tu_update_descriptor_set_with_template(
+    VK_FROM_HANDLE(tu_descriptor_update_template, templ,
+                   descriptorUpdateTemplate);
+ 
++   /* The template was classified at creation. The same encoders see the
++    * same addresses, offsets and order; no descriptor contents are cached.
++    * Arrays, extensions, immutable samplers and other types use the original
++    * loop. No GPU command or synchronization is removed. */
++   if constexpr (CHIP == A7XX || CHIP == A8XX) {
++      if (templ->r8_kind == tu_r8_template_kind::storage) {
++         tu_r8_encode_single(templ->entry, templ->entry_count, set->mapped_ptr, pData,
++            [&](VkDescriptorType, uint32_t *dst, const void *src) {
++               write_buffer_descriptor<CHIP>(device, dst,
++                  static_cast<const VkDescriptorBufferInfo *>(src));
++            });
++         return;
++      }
++      if (templ->r8_kind == tu_r8_template_kind::plain) {
++         tu_r8_encode_single(templ->entry, templ->entry_count, set->mapped_ptr, pData,
++            [&](VkDescriptorType type, uint32_t *dst, const void *src) {
++               switch (type) {
++               case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
++                  write_buffer_descriptor<CHIP>(device, dst,
++                     static_cast<const VkDescriptorBufferInfo *>(src));
++                  break;
++               case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
++                  write_ubo_descriptor(dst, static_cast<const VkDescriptorBufferInfo *>(src));
++                  break;
++               case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
++               case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
++                  write_image_descriptor(dst, type, static_cast<const VkDescriptorImageInfo *>(src));
++                  break;
++               case VK_DESCRIPTOR_TYPE_SAMPLER:
++                  write_sampler_descriptor(dst, static_cast<const VkDescriptorImageInfo *>(src)->sampler);
++                  break;
++               default:
++                  UNREACHABLE("R8 single-descriptor template classification");
++               }
++            });
++         return;
++      }
++   }
++
+    for (uint32_t i = 0; i < templ->entry_count; i++) {
+       uint32_t *ptr = set->mapped_ptr;
+       const void *src = static_cast<const char *>(pData) + templ->entry[i].src_offset;
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.h b/src/freedreno/vulkan/tu_descriptor_set.h
+index c1d8794..efccb8d 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.h
++++ b/src/freedreno/vulkan/tu_descriptor_set.h
+@@ -7,6 +7,7 @@
+ #define TU_DESCRIPTOR_SET_H
+ 
+ #include "tu_common.h"
++#include "tu_gen78_r8.h"
+ 
+ #include "util/vma.h"
+ #include "vk_descriptor_set_layout.h"
+@@ -207,6 +208,7 @@ struct tu_descriptor_update_template
+ 
+    uint32_t entry_count;
+    VkPipelineBindPoint bind_point;
++   tu_r8_template_kind r8_kind;
+    struct tu_descriptor_update_template_entry entry[0];
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(tu_descriptor_update_template, base,
+diff --git a/src/freedreno/vulkan/tu_gen78_r6.h b/src/freedreno/vulkan/tu_gen78_r6.h
+index 71f10a1..b933b99 100644
+--- a/src/freedreno/vulkan/tu_gen78_r6.h
++++ b/src/freedreno/vulkan/tu_gen78_r6.h
+@@ -35,5 +35,6 @@ static constexpr bool tu_gen78_rebind_allowed(unsigned gen, bool half_wave,
+ }
+ struct tu_a7xx_r5_stats {
+    uint64_t binds, skipped, ib_dwords;
++   uint64_t storage_templates, plain_templates, generic_templates;
+ };
+ #endif
