@@ -32,26 +32,26 @@ jobs:
           /tmp/turnip-r6-test
       - name: Build Android ICD
         run: |
-          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/package.py
+          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/apply_r7.py turnip-v41/package.py
           bash -n turnip-v41/build.sh
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_A8xx_Boost_R6.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_A8xx_Boost_R7.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R6
+          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R7
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R6-source
+          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R7-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
@@ -62,6 +62,8 @@ jobs:
             turnip-v41/dist/*.h
             turnip-v41/dist/*.cc
             turnip-v41/dist/r6.patch
+            turnip-v41/dist/r7.patch
+            turnip-v41/dist/r7-equivalence.txt
             turnip-v41/dist/SHA256SUMS
             turnip-v41/dist/fdl-equivalence.txt
           if-no-files-found: error

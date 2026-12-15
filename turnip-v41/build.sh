@@ -19,6 +19,9 @@ new = '''    apply_variant_patches
     test "$(git rev-parse HEAD)" = "$MESA_COMMIT"
     python3 -B "$REPO_ROOT/patches/a7xx/apply_a7xx_gen1_quirks.py"
     python3 -B "$BOOST_ROOT/apply_a7xx.py" "$PWD"
+    python3 -B "$BOOST_ROOT/apply_r7.py" "$PWD"
+    c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_r7.cc" -o "$BOOST_OUTPUT/test-r7"
+    "$BOOST_OUTPUT/test-r7" | tee "$BOOST_OUTPUT/r7-equivalence.txt"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
@@ -38,4 +41,4 @@ bash -n "$RECIPE/build_turnip.sh"
 python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT"
 git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.tar.gz"
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
-cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$BOOST_OUTPUT/"
+cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r7.patch" "$ROOT/apply_r7.py" "$ROOT/test_r7.cc" "$BOOST_OUTPUT/"

@@ -1,0 +1,341 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -624,6 +624,7 @@
+     */
+    bool compute_program_stale;
+    tu_a7xx_bind_key a7xx_bind;
++   tu_gen78_graphics_key r7_gfx;
+    tu_a7xx_r5_stats a7xx_stats;
+ 
+    bool predication_active;
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4502,6 +4502,7 @@
+     }
+ 
+    cmd_buffer->state.a7xx_bind.valid = false;
++   cmd_buffer->state.r7_gfx.valid = false;
+    tu_cs_reset(&cmd_buffer->cs);
+    tu_cs_reset(&cmd_buffer->draw_cs);
+    tu_cs_reset(&cmd_buffer->tile_store_cs);
+@@ -5644,16 +5645,24 @@
+    VkResult end_result = vk_command_buffer_end(&cmd_buffer->vk);
+    if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
+       static uint64_t completed, binds, skipped, dwords;
++      static uint64_t gfx_binds, gfx_skipped, gfx_dwords;
+       const auto &s = cmd_buffer->state.a7xx_stats;
+       p_atomic_add(&binds, s.binds);
+       p_atomic_add(&skipped, s.skipped);
+       p_atomic_add(&dwords, s.ib_dwords);
++      p_atomic_add(&gfx_binds, s.gfx_binds);
++      p_atomic_add(&gfx_skipped, s.gfx_skipped);
++      p_atomic_add(&gfx_dwords, s.gfx_dwords);
+       uint64_t n = p_atomic_add_return(&completed, 1);
+       if ((n & 1023) == 0)
+-         fprintf(stderr, "Turnip A%uxx R6: cb=%" PRIu64 " binds=%" PRIu64
+-                 " skipped=%" PRIu64 " ib-dwords-avoided=%" PRIu64 "\n",
++         fprintf(stderr, "Turnip A%uxx R7: cb=%" PRIu64 " binds=%" PRIu64
++                 " skipped=%" PRIu64 " ib-dwords-avoided=%" PRIu64
++                 " gfx-binds=%" PRIu64 " gfx-skipped=%" PRIu64
++                 " gfx-dwords-avoided=%" PRIu64 "\n",
+                  unsigned(CHIP), n, p_atomic_read(&binds),
+-                 p_atomic_read(&skipped), p_atomic_read(&dwords));
++                 p_atomic_read(&skipped), p_atomic_read(&dwords),
++                 p_atomic_read(&gfx_binds), p_atomic_read(&gfx_skipped),
++                 p_atomic_read(&gfx_dwords));
+    }
+    return end_result;
+ }
+@@ -5790,6 +5799,62 @@
+            shader->state.iova, load.iova, shader->state.size, load.size, true};
+ }
+ 
++/* Only reuse a graphics program after an ordinary successful direct draw.
++ * Both command streams, the render pass/subpass and the program must match.
++ * Dynamic state and descriptor updates still go through the normal path.
++ * No assumptions about the contents of a different command buffer. */
++static bool
++tu_r7_gfx_eligible(const struct tu_cmd_buffer *cmd)
++{
++   const auto gen = cmd->device->physical_device->info->chip;
++   const auto &s = cmd->state;
++   const auto &main = cmd->cs;
++   const auto &draw = cmd->draw_cs;
++   const uint32_t permitted_dirty = TU_CMD_DIRTY_DESC_SETS |
++      TU_CMD_DIRTY_SHADER_CONSTS | TU_CMD_DIRTY_COMPUTE_DESC_SETS |
++      TU_CMD_DIRTY_VERTEX_BUFFERS;
++   return (gen == A7XX || gen == A8XX) && s.program && s.pass && s.subpass &&
++      cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
++      s.suspend_resume == SR_NONE && !s.predication_active &&
++      !s.pipeline_has_tess && !s.fdm_enabled && !s.sw_multiview &&
++      !s.program->uses_ray_intersection && !(s.dirty & ~permitted_dirty) &&
++      !vk_dynamic_graphics_state_any_dirty(&cmd->vk.dynamic_graphics_state) &&
++      !cmd->device->dbg_renderpass_stomp_cs && !TU_BREADCRUMBS_ENABLED &&
++      !TU_DEBUG(FORCE_CONCURRENT_BINNING) &&
++      main.mode == TU_CS_MODE_GROW && draw.mode == TU_CS_MODE_GROW &&
++      main.cur && draw.cur && !main.writeable && !draw.writeable &&
++      !main.pkt && !draw.pkt && !main.cond_stack_depth && !draw.cond_stack_depth &&
++      main.status == VK_SUCCESS && draw.status == VK_SUCCESS;
++}
++
++static tu_gen78_graphics_key
++tu_r7_gfx_snapshot(const struct tu_cmd_buffer *cmd)
++{
++   const auto &a = cmd->cs;
++   const auto &b = cmd->draw_cs;
++   return {{a.cur, a.start, a.end, a.entry_count, a.read_only.bo_count,
++            a.read_write.bo_count},
++           {b.cur, b.start, b.end, b.entry_count, b.read_only.bo_count,
++            b.read_write.bo_count},
++           cmd->state.program, cmd->state.pass, cmd->state.subpass,
++           cmd->state.rp.drawcall_count, true};
++}
++
++static bool
++tu_r7_static_program_immutable(const struct tu_pipeline *p)
++{
++   if ((p->active_stages & ~(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)) ||
++       !(p->active_stages & VK_SHADER_STAGE_VERTEX_BIT) ||
++       !(p->active_stages & VK_SHADER_STAGE_FRAGMENT_BIT))
++      return false;
++   const auto &s = p->program;
++   return !s.config_state.writeable && !s.vs_state.writeable &&
++      !s.vs_binning_state.writeable && !s.hs_state.writeable &&
++      !s.ds_state.writeable && !s.gs_state.writeable &&
++      !s.gs_binning_state.writeable && !s.fs_state.writeable &&
++      !s.vpc_state.writeable && !p->prim_order.state_gmem.writeable;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+                    VkPipelineBindPoint pipelineBindPoint,
+@@ -5799,6 +5864,7 @@
+    VK_FROM_HANDLE(tu_pipeline, pipeline, _pipeline);
+ 
+    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
++      cmd->state.r7_gfx.valid = false;
+       struct tu_shader *shader = pipeline->shaders[MESA_SHADER_COMPUTE];
+       const bool skip = tu_a7xx_bind_eligible(cmd, shader) &&
+          cmd->state.a7xx_bind.same(tu_a7xx_bind_snapshot(cmd, shader, pipeline->load_state));
+@@ -5821,8 +5887,18 @@
+    assert(pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS);
+ 
+    struct tu_graphics_pipeline *gfx_pipeline = tu_pipeline_to_graphics(pipeline);
+-   cmd->state.dirty |= TU_CMD_DIRTY_DESC_SETS | TU_CMD_DIRTY_SHADER_CONSTS |
+-                       TU_CMD_DIRTY_VS_PARAMS | TU_CMD_DIRTY_PROGRAM;
++   const auto gen = cmd->device->physical_device->info->chip;
++   const bool skip_program = cmd->state.r7_gfx.valid &&
++      cmd->state.program == &pipeline->program &&
++      tu_r7_gfx_eligible(cmd) &&
++      cmd->state.r7_gfx.same(tu_r7_gfx_snapshot(cmd)) &&
++      tu_r7_static_program_immutable(pipeline);
++   cmd->state.r7_gfx.valid = false;
++   if (gen == A7XX || gen == A8XX)
++      cmd->state.a7xx_stats.gfx_binds++;
++   cmd->state.dirty |= TU_CMD_DIRTY_DESC_SETS | TU_CMD_DIRTY_SHADER_CONSTS;
++   if (!skip_program)
++      cmd->state.dirty |= TU_CMD_DIRTY_VS_PARAMS | TU_CMD_DIRTY_PROGRAM;
+ 
+    tu_bind_vs(cmd, pipeline->shaders[MESA_SHADER_VERTEX]);
+    tu_bind_tcs(cmd, pipeline->shaders[MESA_SHADER_TESS_CTRL]);
+@@ -5895,17 +5971,24 @@
+    if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+       struct tu_cs *cs = &cmd->draw_cs;
+ 
+-      tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3 * (10 + util_bitcount(set_state_mask)));
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PROGRAM_CONFIG, pipeline->program.config_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS, pipeline->program.vs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_BINNING, pipeline->program.vs_binning_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, pipeline->program.hs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, pipeline->program.ds_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, pipeline->program.gs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, pipeline->program.gs_binning_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, pipeline->program.fs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, pipeline->program.vpc_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);
++      const unsigned groups = (skip_program ? 0 : 10) + util_bitcount(set_state_mask);
++      if (groups)
++         tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3 * groups);
++      if (!skip_program) {
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PROGRAM_CONFIG, pipeline->program.config_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS, pipeline->program.vs_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_BINNING, pipeline->program.vs_binning_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, pipeline->program.hs_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, pipeline->program.ds_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, pipeline->program.gs_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, pipeline->program.gs_binning_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, pipeline->program.fs_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, pipeline->program.vpc_state);
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);
++      } else {
++         cmd->state.a7xx_stats.gfx_skipped++;
++         cmd->state.a7xx_stats.gfx_dwords += 30 + (groups == 0);
++      }
+ 
+       u_foreach_bit(i, set_state_mask)
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DYNAMIC + i, pipeline->dynamic_state[i]);
+@@ -6662,6 +6745,7 @@
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+    VkResult result;
+    cmd->state.a7xx_bind.valid = false;
++   cmd->state.r7_gfx.valid = false;
+ 
+    assert(commandBufferCount > 0);
+ 
+@@ -9478,7 +9562,7 @@
+ 
+    tu6_emit_vs_params(cmd, NULL, 0, firstVertex, firstInstance);
+ 
+-   tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);
++   const VkResult r7_draw_result = tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);
+ 
+    tu_cs_emit_pkt7(cs, CP_DRAW_INDX_OFFSET, 3);
+    tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+@@ -9486,6 +9570,11 @@
+    tu_cs_emit(cs, vertexCount);
+ 
+    trace_end_draw(&cmd->rp_trace, cs);
++   if (CHIP == A7XX || CHIP == A8XX) {
++      cmd->state.r7_gfx.valid = false;
++      if (r7_draw_result == VK_SUCCESS && tu_r7_gfx_eligible(cmd))
++         cmd->state.r7_gfx = tu_r7_gfx_snapshot(cmd);
++   }
+ }
+ TU_GENX(tu_CmdDraw);
+ 
+@@ -9552,7 +9641,7 @@
+ 
+    tu6_emit_vs_params(cmd, NULL, 0, vertexOffset, firstInstance);
+ 
+-   tu6_draw_common<CHIP>(cmd, cs, true, indexCount);
++   const VkResult r7_draw_result = tu6_draw_common<CHIP>(cmd, cs, true, indexCount);
+ 
+    tu_cs_emit_pkt7(cs, CP_DRAW_INDX_OFFSET, 7);
+    tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+@@ -9563,6 +9652,11 @@
+    tu_cs_emit(cs, cmd->state.max_index_count);
+ 
+    trace_end_draw(&cmd->rp_trace, cs);
++   if (CHIP == A7XX || CHIP == A8XX) {
++      cmd->state.r7_gfx.valid = false;
++      if (r7_draw_result == VK_SUCCESS && tu_r7_gfx_eligible(cmd))
++         cmd->state.r7_gfx = tu_r7_gfx_snapshot(cmd);
++   }
+ }
+ TU_GENX(tu_CmdDrawIndexed);
+ 
+@@ -10613,10 +10707,18 @@
+                                                             local_size[2])));
+       } else {
+          tu_cs_emit_pkt7(cs, CP_EXEC_CS, 4);
+-         tu_cs_emit(cs, 0x00000000);
+-         tu_cs_emit(cs, CP_EXEC_CS_1_NGROUPS_X(info->blocks[0]));
+-         tu_cs_emit(cs, CP_EXEC_CS_2_NGROUPS_Y(info->blocks[1]));
+-         tu_cs_emit(cs, CP_EXEC_CS_3_NGROUPS_Z(info->blocks[2]));
++         if ((CHIP == A7XX || CHIP == A8XX) && !TU_BREADCRUMBS_ENABLED) {
++            const uint32_t payload[] = {0x00000000,
++               CP_EXEC_CS_1_NGROUPS_X(info->blocks[0]),
++               CP_EXEC_CS_2_NGROUPS_Y(info->blocks[1]),
++               CP_EXEC_CS_3_NGROUPS_Z(info->blocks[2])};
++            tu_cs_emit_array(cs, payload, ARRAY_SIZE(payload));
++         } else {
++            tu_cs_emit(cs, 0x00000000);
++            tu_cs_emit(cs, CP_EXEC_CS_1_NGROUPS_X(info->blocks[0]));
++            tu_cs_emit(cs, CP_EXEC_CS_2_NGROUPS_Y(info->blocks[1]));
++            tu_cs_emit(cs, CP_EXEC_CS_3_NGROUPS_Z(info->blocks[2]));
++         }
+       }
+ 
+       trace_end_compute(&cmd->trace, cs);
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -1387,6 +1387,49 @@
+ }
+ TU_GENX(tu_GetDescriptorEXT);
+ 
++/* Push descriptor sets commonly contain plain storage buffers, UBOs and
++ * images. Resolve the override handle once and bypass generic per-element
++ * dynamic/immutable-sampler/extension dispatch only for an exact binding.
++ * The same encoders and destination offsets are used; the CPU shadow is
++ * still updated before the original GPU copy. */
++template <chip CHIP>
++static bool
++tu_r7_plain_push_write(const struct tu_device *device,
++                       struct tu_descriptor_set *set,
++                       const struct tu_descriptor_set_binding_layout *b,
++                       const VkWriteDescriptorSet *w)
++{
++   if (w->pNext || b->immutable_samplers_offset || b->type != w->descriptorType ||
++       !set->mapped_ptr || !b->size || w->dstArrayElement >= b->array_size ||
++       !w->descriptorCount || w->descriptorCount > b->array_size - w->dstArrayElement)
++      return false;
++   uint32_t *ptr = set->mapped_ptr + b->offset / 4 +
++                   b->size / 4 * w->dstArrayElement;
++   const unsigned stride = b->size / 4;
++   switch (w->descriptorType) {
++   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
++      for (unsigned j = 0; j < w->descriptorCount; ++j, ptr += stride)
++         write_buffer_descriptor<CHIP>(device, ptr, w->pBufferInfo + j);
++      return true;
++   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
++      for (unsigned j = 0; j < w->descriptorCount; ++j, ptr += stride)
++         write_ubo_descriptor(ptr, w->pBufferInfo + j);
++      return true;
++   case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
++   case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
++   case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
++      for (unsigned j = 0; j < w->descriptorCount; ++j, ptr += stride)
++         write_image_descriptor(ptr, w->descriptorType, w->pImageInfo + j);
++      return true;
++   case VK_DESCRIPTOR_TYPE_SAMPLER:
++      for (unsigned j = 0; j < w->descriptorCount; ++j, ptr += stride)
++         write_sampler_descriptor(ptr, w->pImageInfo[j].sampler);
++      return true;
++   default:
++      return false;
++   }
++}
++
+ template <chip CHIP>
+ void
+ tu_update_descriptor_sets(const struct tu_device *device,
+@@ -1397,11 +1440,16 @@
+                           const VkCopyDescriptorSet *pDescriptorCopies)
+ {
+    uint32_t i, j;
++   VK_FROM_HANDLE(tu_descriptor_set, override_set, dstSetOverride);
+    for (i = 0; i < descriptorWriteCount; i++) {
+       const VkWriteDescriptorSet *writeset = &pDescriptorWrites[i];
+-      VK_FROM_HANDLE(tu_descriptor_set, set, dstSetOverride ?: writeset->dstSet);
++      struct tu_descriptor_set *set = override_set ? override_set :
++         tu_descriptor_set_from_handle(writeset->dstSet);
+       const struct tu_descriptor_set_binding_layout *binding_layout =
+          set->layout->binding + writeset->dstBinding;
++      if ((CHIP == A7XX || CHIP == A8XX) && override_set &&
++          tu_r7_plain_push_write<CHIP>(device, set, binding_layout, writeset))
++         continue;
+       uint32_t *ptr = set->mapped_ptr;
+       if (vk_descriptor_type_is_dynamic(writeset->descriptorType)) {
+          ptr = set->dynamic_descriptors;
+--- a/src/freedreno/vulkan/tu_gen78_r6.h
++++ b/src/freedreno/vulkan/tu_gen78_r6.h
+@@ -33,7 +33,19 @@
+ {
+    return gen == 7 || (gen == 8 && !half_wave && !force_cb);
+ }
++struct tu_gen78_graphics_key {
++   tu_a7xx_cursor main, draw;
++   const void *program, *pass, *subpass;
++   uint32_t draws;
++   bool valid;
++   bool same(const tu_gen78_graphics_key &b) const {
++      return valid && b.valid && program && pass && subpass &&
++             program == b.program && pass == b.pass && subpass == b.subpass &&
++             draws == b.draws && main.same(b.main) && draw.same(b.draw);
++   }
++};
+ struct tu_a7xx_r5_stats {
+    uint64_t binds, skipped, ib_dwords;
++   uint64_t gfx_binds, gfx_skipped, gfx_dwords;
+ };
+ #endif
