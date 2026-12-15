@@ -17,10 +17,10 @@ assert struct.unpack_from('<HH',binary,16) == (3,183)
 assert meta["driverVersion"] == "Vulkan 1.4.370", meta
 assert "da3f9ea9b11fc3cf1967a4893a6a78d284652d52" in meta["description"], meta
 assert b"libc.so.6\x00" not in binary
-meta["packageVersion"] = "R2"
-meta["name"] = "Turnip V41 Patched A7xx Boost R2"
-meta["description"] = "V41 Patched Mesa da3f9ea + A7xx inline compute, adaptive GMEM/SYSMEM, small-pass binning and R1 changes."
-target = out / "Turnip_V41_Patched_A7xx_Boost_R2.zip"
+meta["packageVersion"] = "R3"
+meta["name"] = "Turnip V41 Patched A7xx Boost R3"
+meta["description"] = "V41 Patched Mesa da3f9ea + A7xx immutable compute-state and direct parameter caches. Original render-mode, binning and GPU synchronization."
+target = out / "Turnip_V41_Patched_A7xx_Boost_R3.zip"
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)
