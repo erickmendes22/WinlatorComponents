@@ -20,7 +20,8 @@ new = '''    apply_variant_patches
     python3 -B "$REPO_ROOT/patches/a7xx/apply_a7xx_gen1_quirks.py"
     python3 -B "$BOOST_ROOT/apply_a7xx.py" "$PWD"
     python3 -B "$BOOST_ROOT/apply_r7.py" "$PWD"
-    c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_r7.cc" -o "$BOOST_OUTPUT/test-r7"
+    cp "$BOOST_ROOT/test_r7.cc" "$BOOST_OUTPUT/test-r7-source.cc"
+    c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_OUTPUT/test-r7-source.cc" -o "$BOOST_OUTPUT/test-r7"
     "$BOOST_OUTPUT/test-r7" | tee "$BOOST_OUTPUT/r7-equivalence.txt"
     git diff --check
     git add -A
