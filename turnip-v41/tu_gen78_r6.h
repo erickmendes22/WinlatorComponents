@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef TU_A7XX_R5_H
-#define TU_A7XX_R5_H
+#ifndef TU_GEN78_R6_H
+#define TU_GEN78_R6_H
 #include <stdint.h>
 
 /* A cursor is valid only in the same recording. Every change to the
@@ -26,24 +26,14 @@ struct tu_a7xx_bind_key {
              cursor.same(b.cursor);
    }
 };
-struct tu_a7xx_push_key {
-   static constexpr unsigned limit = 8;
-   const void *layout;
-   uint32_t set, count;
-   uint64_t iova;
-   uint64_t addr[limit];
-   uint32_t range[limit];
-   bool same(const tu_a7xx_push_key &b) const {
-      if (!iova || !layout || layout != b.layout || set != b.set ||
-          !count || count > limit || count != b.count)
-         return false;
-      for (unsigned i = 0; i < count; ++i)
-         if (addr[i] != b.addr[i] || range[i] != b.range[i])
-            return false;
-      return true;
-   }
-};
+/* Gen8 half-wave emulation and forced concurrent binning keep the original
+ * rebind path. Gen7 eligibility is unchanged. */
+static constexpr bool tu_gen78_rebind_allowed(unsigned gen, bool half_wave,
+                                              bool force_cb)
+{
+   return gen == 7 || (gen == 8 && !half_wave && !force_cb);
+}
 struct tu_a7xx_r5_stats {
-   uint64_t binds, skipped, ib_dwords, push_candidates, push_hits, push_bytes;
+   uint64_t binds, skipped, ib_dwords;
 };
 #endif

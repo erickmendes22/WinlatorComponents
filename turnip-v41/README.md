@@ -1,19 +1,16 @@
-# Turnip V41 Patched A7xx Boost R5
+# Turnip V41 Patched A7xx/A8xx Boost R6
 
-Pinned StevenMXZ V41 Patched recipe v27-r4 bd4d551b3bc41a97efe6f54c8314678f3ed32540, Mesa da3f9ea9b11fc3cf1967a4893a6a78d284652d52. Original licenses and credits included in corresponding source. All R4 GCM, prefetch-order and independent instruction-cache policy changes are removed, restoring the original compiler and render policy. The A7xx Gen1 compatibility overrides from the original A7xx recipe remain.
+Pinned StevenMXZ V41 Patched recipe v27-r4 bd4d551b3bc41a97efe6f54c8314678f3ed32540, Mesa da3f9ea9b11fc3cf1967a4893a6a78d284652d52. Same branch and NDK cache as R5. Mesa/Freedreno and original StevenMXZ credits and licenses retained in the corresponding source archive.
 
-## Evidence
+## R5 evidence
+Three distinct A750 TLOU sessions (logs 21/22) have no recorded ErrorDeviceLost. Last counters: 747137/836938, 1509099/1736161, 1868723/2037041 compute binds skipped; 34368302, 69418554, 85961258 estimated IB dwords avoided. The push-cache had zero hits in 234970 candidates. Matched heavy scene R4 32.10 vs R5 35.40 FPS, light 79.55 vs 85.60. These are A750 results, not A8xx benchmarks; the counter is recorded state size plus indirect packet size, not physical bandwidth.
 
-R4 logs 19/20, matched work at 720p on A750: heavy 32.10 vs R3 31.88 flips/s, light 79.55 vs 78.53, intermediate 62.35 vs 62.20. Differences are small, and the prior session in log 20 ended with ErrorDeviceLost. R4 modified 958–979 of the first 2048 GCM-tested shaders in each session, without demonstrated corresponding GPU savings. Exact cause of device loss is not known.
-
-TLOU's Vulkan compute pipeline creation requests subgroup size 64, and BindResources uses push descriptors when supported. The driver originally emits a static shader-state IB even for redundant compute pipeline binds. Its full push descriptor path always allocates GPU memory and encodes/copies buffer descriptors. R5 addresses these two paths, not speculative shader scheduling.
-
-## Changes
-
-- A7xx only: skip a repeated compute shader-state IB after an eligible direct dispatch, when the shader and load-state identity, main command cursor, IB entry count and BO counts match exactly. Exclude predication, render passes/suspended chains, stale/debug/writeable states, ray intersection, oversized shaders, indirect and unaligned dispatches. Secondary command execution and reset invalidate reuse. Descriptor emission, all dispatches and barriers remain original.
-- A7xx compute only: reuse a previous immutable full, ordered single-element buffer-only push descriptor allocation when the exact layout, set, address and encoded range match for all bindings. Eight-binding limit. Preserve normal descriptor binding and invalidation. Partial writes, arrays, images, inline uniforms, dynamic offsets, extension chains and template updates fall back. No GPU-produced content is cached.
-- Bounded aggregate counters every 1024 ended command buffers: eligible push candidates, actual hits, bytes avoided, binds skipped, and recorded IB dwords avoided. These count actual command/descriptor savings, not FPS or GPU time.
+## R6
+- Preserve the exact R5 state/cursor proof and Gen7 eligibility, including resets, stale state, indirect/unaligned dispatch, predication, oversized shaders, ray intersection, secondary buffers and graphics invalidation exclusions.
+- Extend it to standard direct compute on Gen8, excluding emulated half-wave shaders and forced concurrent binning. Mesh emulation marks compute program stale in the original driver, so it cannot reuse an invalidated state. Preserve Gen8 SP_CS_BINDLESS_INVALIDATE and all descriptor invalidation, synchronization, dispatch, KGSL alias, mesh and instruction-cache workarounds. No cross-generation register overrides.
+- Remove the zero-hit push descriptor reuse cache entirely, including its overhead and counters.
+- Specialize SSBO encoding for R8/R16/R32_UINT on Gen7 and Gen8: constant format words generated once by the original encoder, compile-time element widths, and unchanged dynamic address/range/emulation encoding. Remove the duplicate whole-descriptor zero fill for non-null Gen7/8 SSBOs; FDL still initializes every descriptor. Null and generic-format paths preserved. Gen6 uses the generic encoder.
+- Log Gen7 and Gen8 separately, actual skipped binds and logical dwords avoided.
 
 ## Validation
-
-Patch anchors and git apply --check passed on the locally reconstructed V41 source; exact-key and cursor mismatch unit tests passed with UBSan. The workflow repeats tests, builds the Android ARM64 ICD and validates ELF and root-only installer contents using the existing NDK cache. Neither complete device stability nor FPS gains can be claimed before on-device validation. Compare with original V41 under identical workloads, and inspect R5 hit counters. No changes to hardware capability advertisements, shader semantics, GPU cache policy or A8xx execution paths.
+Local exact-key and generation tests passed with UBSan. The complete 17-hunk patch applied to the reconstructed V41 source, and resulting modified files matched. The CI checks the exact locally tested patch and test hashes, repeats unit tests, and builds/runs a native Mesa FDL differential test (480000 full 64-byte comparisons across Gen6/7/8, format/size/address variations and both emulation modes). It then compiles the Android driver and validates the installer. Native equivalence and Android build are pending at commit time. Hardware stability, Gen8 gain and R6 incremental gain have not been measured.
