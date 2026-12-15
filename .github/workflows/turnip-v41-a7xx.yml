@@ -1,0 +1,58 @@
+name: Build Turnip V41 A7xx Boost
+on:
+  push:
+    branches: [turnip-v41-a7xx]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install original recipe dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip pkg-config python3-packaging
+          python3 -m pip install --break-system-packages meson mako
+      - name: Fetch pinned original recipe
+        run: |
+          git clone --no-checkout --filter=blob:none https://github.com/StevenMXZ/Adreno-Tools-Drivers.git "$RUNNER_TEMP/v41"
+          git -C "$RUNNER_TEMP/v41" checkout --detach bd4d551b3bc41a97efe6f54c8314678f3ed32540
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/v41/turnip_workdir/android-ndk-r29
+          key: turnip-android-ndk-r29-linux-x86_64
+      - name: Build Android ICD
+        run: |
+          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/package.py
+          bash -n turnip-v41/build.sh
+          bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
+      - name: Check ELF dynamic dependencies
+        run: |
+          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_Boost.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
+          readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
+          grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
+          ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Turnip-V41-Patched-A7xx-Boost
+          path: |
+            turnip-v41/dist/Turnip_V41_Patched_A7xx_Boost.zip
+            turnip-v41/dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Turnip-V41-Patched-A7xx-Boost-source
+          path: |
+            turnip-v41/dist/mesa.patch
+            turnip-v41/dist/mesa-base.tar.gz
+            turnip-v41/dist/recipe-original.tar.gz
+            turnip-v41/dist/*.py
+            turnip-v41/dist/*.sh
+            turnip-v41/dist/README.md
+          if-no-files-found: error
