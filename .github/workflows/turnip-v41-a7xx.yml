@@ -16,7 +16,7 @@ jobs:
       - name: Install original recipe dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip pkg-config python3-packaging libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev python3-yaml
+          sudo apt-get install -y binutils-aarch64-linux-gnu python3-pyelftools ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip pkg-config python3-packaging libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev python3-yaml
           python3 -m pip install --break-system-packages meson mako
       - name: Fetch pinned original recipe
         run: |
@@ -32,36 +32,39 @@ jobs:
           /tmp/turnip-r6-test
       - name: Build Android ICD
         run: |
-          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/package.py
+          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/apply_r8.py turnip-v41/package.py
           bash -n turnip-v41/build.sh
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_A8xx_Boost_R9.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_A8xx_Boost_R11.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R9
+          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R11
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R9-source
+          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R11-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
             turnip-v41/dist/recipe-original.tar.gz
             turnip-v41/dist/*.py
             turnip-v41/dist/*.sh
+            turnip-v41/dist/fast.S
             turnip-v41/dist/README.md
             turnip-v41/dist/*.h
             turnip-v41/dist/*.cc
-            turnip-v41/dist/r9.patch
+            turnip-v41/dist/r6.patch
+            turnip-v41/dist/r8.patch
+            turnip-v41/dist/r8-equivalence.txt
             turnip-v41/dist/SHA256SUMS
-            turnip-v41/dist/r9-source-verification.txt
+            turnip-v41/dist/fdl-equivalence.txt
           if-no-files-found: error
