@@ -49,7 +49,7 @@ cp "$ROOT"/{fast.S,make.sh,verify.py,apply_r11.py} "$BOOST_OUTPUT/"
 (
     cd "$BOOST_OUTPUT"
     bash make.sh
-    echo '7bfc8aed26a3b27b748ca2263511a69ef0c56b4a8d275ffe4e4304ee1419e1c0  fast.bin' | sha256sum -c -
+    echo '4ff598db22d8c6bad2000bfb6130ae5846d0e5f379385e276d068f76c79d5319  fast.bin' | sha256sum -c -
     python3 apply_r11.py
     python3 verify.py
     sha256sum -c SHA256SUMS

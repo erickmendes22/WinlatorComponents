@@ -1,4 +1,4 @@
-# Turnip V41 Patched A7xx/A8xx Boost R11
+# Turnip V41 Patched A7xx/A8xx Boost R12
 
 Pinned StevenMXZ V41 Patched recipe v27-r4 bd4d551b3bc41a97efe6f54c8314678f3ed32540, Mesa da3f9ea9b11fc3cf1967a4893a6a78d284652d52. Same branch and NDK cache as R5. Mesa/Freedreno and original StevenMXZ credits and licenses retained in the corresponding source archive.
 
@@ -34,3 +34,10 @@ The ELF transformation is specific to this exact R8 revision. Reject any
 unexpected hash, address, instruction, load alignment or output mismatch.
 No prebuilt driver is used as a CI input. The recipe also publishes the
 Mesa patch, source archives, assembly, verification scripts and checksums.
+
+## R12
+For nonzero storage addresses in mixed templates, call the original generation's
+format-13 encoder directly when the device requests just that one descriptor.
+Keep the full writer for null and extended formats. The recipe retains the
+apply_r11.py filename and checks the new code length, SHA-256 and both branch
+targets. The standalone storage loop, compiler and queue ordering are unchanged.

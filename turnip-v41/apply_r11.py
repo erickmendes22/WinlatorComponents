@@ -9,7 +9,7 @@ put=lambda pos,value:struct.pack_into('<Q',b,pos,value)
 cut=0x7b81f0
 size=16384
 code=P('fast.bin').read_bytes()
-assert len(code)==696
+assert len(code)==824
 # Preserve original addresses; extra file page separates RX from data.
 # Keep TLS NOBITS at its original offset and outside the code.
 start=0x7bd400-0x4000
@@ -27,21 +27,21 @@ for i in range(struct.unpack_from('<H',b,60)[0]):
 put(40,sh+size)
 b[cut:cut]=bytes(size)
 b[start:start+len(code)]=code
-for a,t in [(0x465210,0x7bd400),(0x465804,0x7bd560)]:
+for a,t in [(0x465210,0x7bd400),(0x465804,0x7bd5a0)]:
  assert struct.unpack_from('<I',b,a-0x4000)[0]==0xb85e82c8
  struct.pack_into('<I',b,a-0x4000,0x14000000+((t-a)//4))
 assert b.count(b'Turnip A%uxx R8: cb=')==1
-b=b.replace(b'Turnip A%uxx R8: cb=',b'Turnip A%uxx R11:cb=')
+b=b.replace(b'Turnip A%uxx R8: cb=',b'Turnip A%uxx R12:cb=')
 meta=json.loads(z.read('meta.json'))
-meta.update(name=meta['name'].replace('R8','R11'),packageVersion='R11',description='R10 plus inline storage setup in mixed templates. Original storage descriptors, compute rebind, synchronization and compiler. Experimental.')
-P('r11.so').write_bytes(b)
+meta.update(name=meta['name'].replace('R8','R12'),packageVersion='R12',description='R11 with direct single-format storage encoder for mixed templates. Original storage descriptors, compute rebind, synchronization and compiler. Experimental.')
+P('r12.so').write_bytes(b)
 P('r8.so').write_bytes(z.read(lib))
-with zipfile.ZipFile('Turnip_V41_Patched_A7xx_A8xx_Boost_R11.zip','w',8) as out:
+with zipfile.ZipFile('Turnip_V41_Patched_A7xx_A8xx_Boost_R12.zip','w',8) as out:
  out.writestr('meta.json',json.dumps(meta,indent=2))
  out.writestr(lib,b)
 print(hashlib.sha256(b).hexdigest())
-assert hashlib.sha256(b).hexdigest() == '8f3c119733ca0a7e4759160dade30ba14664e9e9e03609add937202626fe85e2'
-target=next(P('.').glob('*R11.zip'))
+assert hashlib.sha256(b).hexdigest() == '1631ff71433dbed99c0820140fdc8d701ff043f9495258d48d3b75a7ebfe66de'
+target=next(P('.').glob('*R12.zip'))
 with zipfile.ZipFile(target) as archive:
     assert archive.testzip() is None and set(archive.namelist())=={lib,'meta.json'}
     P('install').mkdir(exist_ok=True)

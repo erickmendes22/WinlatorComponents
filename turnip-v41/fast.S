@@ -3,7 +3,7 @@
 // Scope: only the plain loop. R8 supplies the prologue, epilogue,
 // descriptor pool, synchronization and all storage/unknown handling.
 .text
-.macro plain name, generic, done, storage
+.macro plain name, generic, done, storage, encode
 .p2align 5
 .global \name
 \name:
@@ -91,6 +91,25 @@
     add x9,x11,x9
 12:
     ldr x0,[sp,#32]
+    // Single-format SSBO, non-null address. Bypass the scratch record
+    // only when the original writer calls the format-13 encoder once.
+    cbz x9,13f
+    ldr x10,[x0,#6824]
+    ldr x11,[x10,#8416]
+    ldrb w12,[x11,#612]
+    ldrb w13,[x11,#753]
+    orr w12,w12,w13
+    cbnz w12,13f
+    ldr w4,[x10,#7400]
+    mov x0,x2
+    mov w1,#13
+    mov x2,x9
+    mov w3,w8
+    ubfx w4,w4,#1,#1
+    bl \encode
+    movi v4.2d,#0
+    b 8b
+13:
     mov x1,x2
     add x2,sp,#40
     str wzr,[sp,#40]
@@ -108,5 +127,5 @@
     movi v4.2d,#0
     b 8b
 .endm
-plain plain7, fallback7, done7, store7
-plain plain8, fallback8, done8, store8
+plain plain7, fallback7, done7, store7, encode7
+plain plain8, fallback8, done8, store8, encode8
