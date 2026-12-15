@@ -1,16 +1,17 @@
-# Turnip V41 Patched A7xx/A8xx Boost R6
+# Turnip V41 Patched A7xx/A8xx Boost R9 (R5 recovery baseline)
 
-Pinned StevenMXZ V41 Patched recipe v27-r4 bd4d551b3bc41a97efe6f54c8314678f3ed32540, Mesa da3f9ea9b11fc3cf1967a4893a6a78d284652d52. Same branch and NDK cache as R5. Mesa/Freedreno and original StevenMXZ credits and licenses retained in the corresponding source archive.
+Pinned StevenMXZ V41 Patched recipe v27-r4 bd4d551b3bc41a97efe6f54c8314678f3ed32540, Mesa da3f9ea9b11fc3cf1967a4893a6a78d284652d52. Same branch, build recipe and NDK cache. Mesa/Freedreno and original StevenMXZ credits/licenses retained in corresponding source archive.
 
-## R5 evidence
-Three distinct A750 TLOU sessions (logs 21/22) have no recorded ErrorDeviceLost. Last counters: 747137/836938, 1509099/1736161, 1868723/2037041 compute binds skipped; 34368302, 69418554, 85961258 estimated IB dwords avoided. The push-cache had zero hits in 234970 candidates. Matched heavy scene R4 32.10 vs R5 35.40 FPS, light 79.55 vs 85.60. These are A750 results, not A8xx benchmarks; the counter is recorded state size plus indirect packet size, not physical bandwidth.
+## Motivation
+Logs 21-24: R5 vs R6 on A750, heavy 36.25 vs 36.45 FPS, light 85.60 vs 84.05 FPS (narrower matched light subset 84.77 vs 83.87). Recorder CPU heavy 11.77 vs 10.36 ms/frame, but frame time barely changed; several queue/dependency waits increased. These correlations do not isolate the cause. R6 on A830 showed compute rebind eligibility working (1,291,366/1,469,195 binds skipped), no observed device loss in the compared sessions. R7/R8 were reverted for lack of gains/regressions.
 
-## R6
-- Preserve the exact R5 state/cursor proof and Gen7 eligibility, including resets, stale state, indirect/unaligned dispatch, predication, oversized shaders, ray intersection, secondary buffers and graphics invalidation exclusions.
-- Extend it to standard direct compute on Gen8, excluding emulated half-wave shaders and forced concurrent binning. Mesh emulation marks compute program stale in the original driver, so it cannot reuse an invalidated state. Preserve Gen8 SP_CS_BINDLESS_INVALIDATE and all descriptor invalidation, synchronization, dispatch, KGSL alias, mesh and instruction-cache workarounds. No cross-generation register overrides.
-- Remove the zero-hit push descriptor reuse cache entirely, including its overhead and counters.
-- Specialize SSBO encoding for R8/R16/R32_UINT on Gen7 and Gen8: constant format words generated once by the original encoder, compile-time element widths, and unchanged dynamic address/range/emulation encoding. Remove the duplicate whole-descriptor zero fill for non-null Gen7/8 SSBOs; FDL still initializes every descriptor. Null and generic-format paths preserved. Gen6 uses the generic encoder.
-- Log Gen7 and Gen8 separately, actual skipped binds and logical dwords avoided.
+## R9 scope
+Return to the R5 behavior plus two changes already requested: remove the zero-hit push descriptor cache and retain Gen8 extension of compute rebind elimination. The exact compute portion of the successfully compiled R6 patch is preserved verbatim, except the diagnostic version string. It includes the R5 identity/cursor proof, existing Gen8 exclusions and reset/invalidation paths. No new GPU heuristics, no command reordering, no new synchronization changes.
+- Revert both R6 SSBO specializations: original generic FDL encoder and original descriptor-wide memset on all generations.
+- No R7 or R8 overlays.
+- Keep original V41 A8xx-specific patches and original Gen1 compatibility fixes.
+- Keep bounded per-generation compute bind counters.
+- Do not alter TLOU APK.
 
 ## Validation
-Local exact-key and generation tests passed with UBSan. The complete 17-hunk patch applied to the reconstructed V41 source, and resulting modified files matched. The CI checks the exact locally tested patch and test hashes, repeats unit tests, and builds/runs a native Mesa FDL differential test (480000 full 64-byte comparisons across Gen6/7/8, format/size/address variations and both emulation modes). It then compiles the Android driver and validates the installer. Native equivalence and Android build are pending at commit time. Hardware stability, Gen8 gain and R6 incremental gain have not been measured.
+The source overlay is restricted to tu_cmd_buffer.h/.cc plus the unchanged tested rebind helper. CI verifies the original descriptor and FDL files byte-for-byte before/after the overlay, checks no zero-hit push cache remains, runs the unchanged R6 UBSan exact-key/generation eligibility tests, applies the patch against the pinned V41 source, compiles Android ARM64 and validates the installer. No new FDL equivalence run is required because that encoder is restored and checked unchanged. This build isolates removal of the two SSBO changes as a group relative to R6. It does not establish which of those changes caused the observed differences. A subsequent one-at-a-time test, only if warranted, can separate their effects. No on-device performance or stability claim before measurement.

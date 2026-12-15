@@ -1,0 +1,149 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -20,6 +20,7 @@
+ #include "tu_pass.h"
+ #include "tu_pipeline.h"
+ #include "tu_tile_config.h"
++#include "tu_gen78_r6.h"
+ 
+ enum tu_draw_state_group_id
+ {
+@@ -622,6 +623,8 @@
+     * state has to be emitted again before the next dispatch.
+     */
+    bool compute_program_stale;
++   tu_a7xx_bind_key a7xx_bind;
++   tu_a7xx_r5_stats a7xx_stats;
+ 
+    bool predication_active;
+    bool msaa_disable;
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -8,6 +8,9 @@
+  */
+ 
+ #include "tu_cmd_buffer.h"
++#include <inttypes.h>
++#include <stdio.h>
++#include "util/u_atomic.h"
+ 
+ #include "vk_common_entrypoints.h"
+ #include "vk_log.h"
+@@ -4498,6 +4501,7 @@
+        cmd_buffer->vk.record_result = status_check_result;
+     }
+ 
++   cmd_buffer->state.a7xx_bind.valid = false;
+    tu_cs_reset(&cmd_buffer->cs);
+    tu_cs_reset(&cmd_buffer->draw_cs);
+    tu_cs_reset(&cmd_buffer->tile_store_cs);
+@@ -5637,7 +5641,21 @@
+       }
+    }
+ 
+-   return vk_command_buffer_end(&cmd_buffer->vk);
++   VkResult end_result = vk_command_buffer_end(&cmd_buffer->vk);
++   if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
++      static uint64_t completed, binds, skipped, dwords;
++      const auto &s = cmd_buffer->state.a7xx_stats;
++      p_atomic_add(&binds, s.binds);
++      p_atomic_add(&skipped, s.skipped);
++      p_atomic_add(&dwords, s.ib_dwords);
++      uint64_t n = p_atomic_add_return(&completed, 1);
++      if ((n & 1023) == 0)
++         fprintf(stderr, "Turnip A%uxx R9: cb=%" PRIu64 " binds=%" PRIu64
++                 " skipped=%" PRIu64 " ib-dwords-avoided=%" PRIu64 "\n",
++                 unsigned(CHIP), n, p_atomic_read(&binds),
++                 p_atomic_read(&skipped), p_atomic_read(&dwords));
++   }
++   return end_result;
+ }
+ TU_GENX(tu_EndCommandBuffer);
+ 
+@@ -5741,6 +5759,37 @@
+    }
+ }
+ 
++/* Same primary recording, same immutable shader and load state, no
++ * intervening packet or appended IB, no stale/debug/predicated state. A
++ * Vulkan application may legally issue consecutive dispatches without
++ * rebinding. Never change the descriptor, flush or dispatch emission. */
++static bool
++tu_a7xx_bind_eligible(struct tu_cmd_buffer *cmd, const struct tu_shader *shader)
++{
++   return shader && tu_gen78_rebind_allowed(
++      cmd->device->physical_device->info->chip,
++      shader->variant->shader_options.api_wavesize == IR3_HALF_ONLY,
++      TU_DEBUG(FORCE_CONCURRENT_BINNING)) &&
++      cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
++      !cmd->state.pass && cmd->state.suspend_resume == SR_NONE &&
++      !cmd->state.predication_active && !cmd->state.compute_program_stale &&
++      !cmd->device->dbg_renderpass_stomp_cs && !TU_BREADCRUMBS_ENABLED &&
++      !cmd->cs.writeable && !cmd->cs.pkt && !cmd->cs.cond_stack_depth &&
++      cmd->cs.mode == TU_CS_MODE_GROW && cmd->cs.cur &&
++      tu_cs_get_status(&cmd->cs) == VK_SUCCESS && !shader->state.writeable &&
++      !shader->variant->info.uses_ray_intersection &&
++      shader->variant->instrlen <= cmd->device->physical_device->info->props.instr_cache_size;
++}
++static tu_a7xx_bind_key
++tu_a7xx_bind_snapshot(struct tu_cmd_buffer *cmd, const struct tu_shader *shader,
++                       struct tu_draw_state load)
++{
++   const auto &cs = cmd->cs;
++   return {{cs.cur, cs.start, cs.end, cs.entry_count,
++            cs.read_only.bo_count, cs.read_write.bo_count}, shader,
++           shader->state.iova, load.iova, shader->state.size, load.size, true};
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+                    VkPipelineBindPoint pipelineBindPoint,
+@@ -5750,13 +5799,24 @@
+    VK_FROM_HANDLE(tu_pipeline, pipeline, _pipeline);
+ 
+    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
+-      cmd->state.shaders[MESA_SHADER_COMPUTE] =
+-         pipeline->shaders[MESA_SHADER_COMPUTE];
+-      tu_cs_emit_state_ib(&cmd->cs,
+-                          pipeline->shaders[MESA_SHADER_COMPUTE]->state);
++      struct tu_shader *shader = pipeline->shaders[MESA_SHADER_COMPUTE];
++      const bool skip = tu_a7xx_bind_eligible(cmd, shader) &&
++         cmd->state.a7xx_bind.same(tu_a7xx_bind_snapshot(cmd, shader, pipeline->load_state));
++      cmd->state.a7xx_bind.valid = false;
++      cmd->state.shaders[MESA_SHADER_COMPUTE] = shader;
++      if (!skip) {
++         tu_cs_emit_state_ib(&cmd->cs, shader->state);
++      } else {
++         cmd->state.a7xx_stats.skipped++;
++         cmd->state.a7xx_stats.ib_dwords += shader->state.size + 4;
++      }
++      if (cmd->device->physical_device->info->chip == A7XX ||
++          cmd->device->physical_device->info->chip == A8XX)
++         cmd->state.a7xx_stats.binds++;
+       cmd->state.compute_load_state = pipeline->load_state;
+       return;
+    }
++   cmd->state.a7xx_bind.valid = false;
+ 
+    assert(pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS);
+ 
+@@ -6601,6 +6661,7 @@
+ {
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+    VkResult result;
++   cmd->state.a7xx_bind.valid = false;
+ 
+    assert(commandBufferCount > 0);
+ 
+@@ -10572,6 +10633,11 @@
+    }
+ 
+    cmd->state.total_dispatches++;
++   if (CHIP == A7XX || CHIP == A8XX) {
++      cmd->state.a7xx_bind.valid = false;
++      if (!info->indirect && !info->unaligned && tu_a7xx_bind_eligible(cmd, shader))
++         cmd->state.a7xx_bind = tu_a7xx_bind_snapshot(cmd, shader, cmd->state.compute_load_state);
++   }
+ }
+ 
+ template <chip CHIP>

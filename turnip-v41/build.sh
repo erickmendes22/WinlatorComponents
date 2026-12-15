@@ -18,16 +18,11 @@ new = '''    apply_variant_patches
     apply_android_ndk_fixes
     test "$(git rev-parse HEAD)" = "$MESA_COMMIT"
     python3 -B "$REPO_ROOT/patches/a7xx/apply_a7xx_gen1_quirks.py"
-    python3 -B "$BOOST_ROOT/apply_a7xx.py" "$PWD"
+    python3 -B "$BOOST_ROOT/apply_a7xx.py" "$PWD" | tee "$BOOST_OUTPUT/r9-source-verification.txt"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
     test -s "$BOOST_OUTPUT/mesa.patch"
-    # Compile and run the real Mesa FDL encoder test on the CI host.
-    # No Vulkan device or Android device is needed for bitwise equivalence.
-    meson setup "$BOOST_OUTPUT/host-fdl" "$PWD" --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dvideo-codecs=
-    ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/fdl/fd6_ssbo_equivalence
-    "$BOOST_OUTPUT/host-fdl/src/freedreno/fdl/fd6_ssbo_equivalence" | tee "$BOOST_OUTPUT/fdl-equivalence.txt"
     build_android
 '''
 assert s.count(old) == 1, "Exact V41 main hook missing"
@@ -38,4 +33,4 @@ bash -n "$RECIPE/build_turnip.sh"
 python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT"
 git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.tar.gz"
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
-cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$BOOST_OUTPUT/"
+cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/r9.patch" "$BOOST_OUTPUT/"
