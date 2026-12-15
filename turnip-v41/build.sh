@@ -19,7 +19,6 @@ new = '''    apply_variant_patches
     test "$(git rev-parse HEAD)" = "$MESA_COMMIT"
     python3 -B "$REPO_ROOT/patches/a7xx/apply_a7xx_gen1_quirks.py"
     python3 -B "$BOOST_ROOT/apply_a7xx.py" "$PWD"
-    python3 -B "$BOOST_ROOT/r3_overlay.py" "$PWD"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
@@ -34,4 +33,4 @@ bash -n "$RECIPE/build_turnip.sh"
 python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT"
 git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.tar.gz"
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
-cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/r3_overlay.py" "$ROOT/tu_a7xx_cache.h" "$ROOT/test_cache.cc" "$BOOST_OUTPUT/"
+cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/ir3_a7xx_policy.h" "$ROOT/test_policy.c" "$BOOST_OUTPUT/"

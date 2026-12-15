@@ -26,32 +26,32 @@ jobs:
         with:
           path: ${{ runner.temp }}/v41/turnip_workdir/android-ndk-r29
           key: turnip-android-ndk-r29-linux-x86_64
-      - name: Test actual immutable compute cache
+      - name: Test A7xx compiler policy and generation gates
         run: |
-          c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iturnip-v41 turnip-v41/test_cache.cc -o /tmp/turnip-cache-test
-          /tmp/turnip-cache-test
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -Iturnip-v41 turnip-v41/test_policy.c -o /tmp/turnip-policy-test
+          /tmp/turnip-policy-test
       - name: Build Android ICD
         run: |
-          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/r3_overlay.py turnip-v41/package.py
+          python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/package.py
           bash -n turnip-v41/build.sh
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_Boost_R3.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_Boost_R4.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-Boost-R3
+          name: Turnip-V41-Patched-A7xx-Boost-R4
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-Boost-R3-source
+          name: Turnip-V41-Patched-A7xx-Boost-R4-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
@@ -60,6 +60,6 @@ jobs:
             turnip-v41/dist/*.sh
             turnip-v41/dist/README.md
             turnip-v41/dist/*.h
-            turnip-v41/dist/*.cc
+            turnip-v41/dist/*.c
             turnip-v41/dist/SHA256SUMS
           if-no-files-found: error
