@@ -17,7 +17,9 @@ er7_eligible(const nir_shader *s)
           !(s->info.outputs_written & special);
 }
 
-// Two demotes preserve the same live lanes as one with predicate A | B.
+// After demote(A), only lanes with !A can still be demoted. Strip A
+// from a later A|B or discard a redundant A&B. Preserve the first test.
+// A blind union of independent predicates can add stalls and registers.
 // Only cross a short run of plain ALU and constants in the very same block.
 // In particular never cross helper queries, textures, memory, IO or branches.
 static inline bool
@@ -41,12 +43,26 @@ er7_merge(nir_shader *s)
             continue;
          }
          if (prior) {
-            b.cursor = nir_before_instr(ins);
             auto *a = prior->src[0].ssa;
             auto *z = cur->src[0].ssa;
-            nir_src_rewrite(&cur->src[0], a == z ? z : nir_ior(&b, a, z));
-            nir_instr_remove(&prior->instr);
-            progress = true;
+            auto *op = nir_def_is_alu(z) ? nir_def_as_alu(z) : nullptr;
+            if (a == z) {
+               nir_instr_remove(ins);
+               progress = true;
+               continue;
+            }
+            if (op && (op->op == nir_op_ior || op->op == nir_op_iand) &&
+                (op->src[0].src.ssa == a || op->src[1].src.ssa == a)) {
+               if (op->op == nir_op_iand) {
+                  nir_instr_remove(ins);
+                  progress = true;
+                  continue;
+               }
+               const auto &other = op->src[op->src[0].src.ssa == a ? 1 : 0];
+               b.cursor = nir_before_instr(ins);
+               nir_src_rewrite(&cur->src[0], nir_channel(&b, other.src.ssa, other.swizzle[0]));
+               progress = true;
+            }
          }
          prior = cur;
          distance = 0;
@@ -105,7 +121,7 @@ er7_better(const struct ir3_shader_variant *base, const struct ir3_shader_varian
    const auto &a = base->info;
    const auto &b = trial->info;
    if (!b.er7_kills || b.er7_kills > a.er7_kills ||
-       b.er7_last_kill > a.er7_last_kill || b.er7_first_kill > a.er7_first_kill + 4 ||
+       b.er7_last_kill > a.er7_last_kill || b.er7_first_kill > a.er7_first_kill ||
        b.max_waves < a.max_waves || b.max_reg > a.max_reg ||
        b.double_threadsize != a.double_threadsize || b.subgroup_size != a.subgroup_size ||
        b.stp_count > a.stp_count || b.ldp_count > a.ldp_count ||

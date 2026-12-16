@@ -126,10 +126,18 @@ index cfe5dc2..d26c5a2 100644
  
  struct ir3_shader_output {
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
-index 8776d21..071b2ff 100644
+index 8776d21..c86c2fd 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
 +++ b/src/freedreno/vulkan/tu_pipeline.cc
-@@ -2031,6 +2031,11 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include "tu_pipeline.h"
++#include "er7_mrt.h"
+ 
+ #include "nir/nir.h"
+ #include "nir/nir_builder.h"
+@@ -2031,6 +2032,11 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
                 if (g.rp->color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
                    fs.er6_drop |= 1u << i;
           }
@@ -141,6 +149,92 @@ index 8776d21..071b2ff 100644
        }
     }
  
+@@ -3313,7 +3319,8 @@ tu_emit_disable_fs(struct tu_disable_fs *disable_fs,
+ /* Return true if the blend state reads the color attachments. */
+ static tu_lrz_blend_status
+ tu6_calc_blend_lrz(const struct vk_color_blend_state *cb,
+-                   const struct vk_render_pass_state *rp)
++                   const struct vk_render_pass_state *rp,
++                   bool checked_three_rt = false)
+ {
+    if (cb->logic_op_enable && tu_logic_op_reads_dst(static_cast<VkLogicOp>(cb->logic_op)))
+       return TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
+@@ -3337,7 +3344,10 @@ tu6_calc_blend_lrz(const struct vk_color_blend_state *cb,
+    if (written_color_attachments == 0)
+       return TU_LRZ_BLEND_ALL_COLOR_WRITES_SKIPPED;
+ 
+-   if (written_color_attachments < cb->attachment_count)
++   // A fully written 3+2 G-buffer has three destinations, not five.
++   // Use this only with the actual subpass and matching live shader outputs.
++   if (written_color_attachments < (checked_three_rt ? total_color_attachments :
++                                                      cb->attachment_count))
+       return TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
+ 
+    for (unsigned i = 0; i < cb->attachment_count; i++) {
+@@ -3420,8 +3430,18 @@ tu6_emit_blend(struct tu_cs *cs,
+    if (cs->device->physical_device->instance->drirc.misc.emulate_alpha_to_coverage)
+       alpha_to_coverage_enable = false;
+ 
++   const bool dual_src_blend = tu_blend_state_is_dual_src(cb);
++   const bool trim = CHIP == A8XX && !dual_src_blend &&
++      er7_three_rt(cb, cal, rp, alpha_to_coverage_enable, alpha_to_one_enable);
++   const unsigned active = trim ? 3 : cb->attachment_count;
++   if (trim) {
++      static thread_local unsigned trimmed;
++      if ((++trimmed & 65535u) == 1)
++         fprintf(stderr, "ER7 MRT 5->3 thread=%u\n", trimmed);
++   }
++
+    uint32_t blend_enable_mask = 0;
+-   for (unsigned i = 0; i < cb->attachment_count; i++) {
++   for (unsigned i = 0; i < active; i++) {
+       if (!(cb->color_write_enables & (1u << i)) ||
+           cal->color_map[i] == MESA_VK_ATTACHMENT_UNUSED)
+          continue;
+@@ -3443,10 +3463,7 @@ tu6_emit_blend(struct tu_cs *cs,
+     * enabled but there are no color attachments, in addition to changing
+     * *_FS_OUTPUT_CNTL1.
+     */
+-   unsigned num_rts = alpha_to_coverage_enable ?
+-      MAX2(cb->attachment_count, 1) : cb->attachment_count;
+-
+-   bool dual_src_blend = tu_blend_state_is_dual_src(cb);
++   unsigned num_rts = alpha_to_coverage_enable ? MAX2(active, 1u) : active;
+ 
+    tu_cs_emit_regs(cs, SP_BLEND_CNTL(CHIP, .enable_blend = blend_enable_mask,
+                                           .independent_blend_en = true,
+@@ -4408,9 +4425,28 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+                    cmd->vk.dynamic_graphics_state.ms.alpha_to_one_enable,
+                    cmd->vk.dynamic_graphics_state.ms.sample_mask);
+    if (!cmd->state.pipeline_blend_lrz &&
+-       (EMIT_STATE(blend_lrz) || (cmd->state.dirty & TU_CMD_DIRTY_SUBPASS))) {
+-      tu_lrz_blend_status blend_status = tu6_calc_blend_lrz(
+-         &cmd->vk.dynamic_graphics_state.cb, &cmd->state.vk_rp);
++       (EMIT_STATE(blend_lrz) || (cmd->state.dirty & TU_CMD_DIRTY_SUBPASS) ||
++        (CHIP == A8XX && (EMIT_STATE(blend) || (cmd->state.dirty & TU_CMD_DIRTY_FS) ||
++         BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty, MESA_VK_DYNAMIC_MS_RASTERIZATION_SAMPLES))))) {
++      const auto &g = cmd->vk.dynamic_graphics_state;
++      const auto *fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
++      bool complete = CHIP == A8XX && g.cb.attachment_count == 5 &&
++         g.ms.rasterization_samples == VK_SAMPLE_COUNT_1_BIT && fs && fs->variant &&
++         fs->variant->outputs_count == 3 && !fs->variant->dual_src_blend &&
++         er7_three_rt(&g.cb, &g.cal, &cmd->state.vk_rp, g.ms.alpha_to_coverage_enable,
++                      g.ms.alpha_to_one_enable) && er7_full_rgbas(&g.cb);
++      if (complete) {
++         for (unsigned i = 0; i < 3; ++i)
++            complete &= ir3_find_output(fs->variant,
++               static_cast<gl_varying_slot>(FRAG_RESULT_DATA0 + i)) >= 0;
++      }
++      tu_lrz_blend_status blend_status =
++         tu6_calc_blend_lrz(&g.cb, &cmd->state.vk_rp, complete);
++      if (complete && blend_status == TU_LRZ_BLEND_SAFE_FOR_LRZ) {
++         static thread_local unsigned full;
++         if ((++full & 65535u) == 1)
++            fprintf(stderr, "ER7 MRT full3 thread=%u\n", full);
++      }
+       if (blend_status != cmd->state.lrz_blend_status) {
+          cmd->state.lrz_blend_status = blend_status;
+          cmd->state.dirty |= TU_CMD_DIRTY_LRZ;
 diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
 index 9b94e7c..d54f9e8 100644
 --- a/src/freedreno/vulkan/tu_shader.cc

@@ -45,6 +45,8 @@ static void run(struct ir3_compiler *c, const char *model, const char *name,
    nir_demote_if(&b, lo);
    if (mode == 1)
       hi = nir_ior(&b, lo, hi);
+   if (mode == 6)
+      hi = nir_iand(&b,lo,hi);
    if (mode == 2)
       hi = nir_ior(&b,hi,nir_load_helper_invocation(&b, 1));
    if (mode == 3) {
@@ -82,6 +84,7 @@ static void run(struct ir3_compiler *c, const char *model, const char *name,
       if (ok != (mode==4)) abort();
       ralloc_free(t);
    }
+   nir_lower_system_values(s);
    er6_center_fs(s);
    bool pruned = er6_prune_fs(s,drop);
    nir_opt_move_discards_to_top(s);
@@ -126,6 +129,7 @@ int main()
       run(c,model,"depth_no_export",0,255,true,0);
       run(c,model,"depth_dead_export",1,255,true,0);
       run(c,model,"depth_accumulated_exec",0,255,true,1);
+      run(c,model,"depth_subset_exec",1,255,true,6);
       run(c,model,"depth_helper_guard",0,255,true,2);
       run(c,model,"depth_branch",1,255,false,3);
       run(c,model,"gbuffer3",3,0,false,0);

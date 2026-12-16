@@ -70,6 +70,8 @@ jobs:
             turnip-v41/dist/er6-test.txt
             turnip-v41/dist/test_er6_nir.cpp
             turnip-v41/dist/er7.patch
+            turnip-v41/dist/er7-mrt.txt
+            turnip-v41/dist/test_er7_mrt.cpp
             turnip-v41/dist/er7-static.txt
             turnip-v41/dist/test_er7_ir3.cpp
           if-no-files-found: error
