@@ -23,6 +23,7 @@ new = '''    apply_variant_patches
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_r8.cc" -o "$BOOST_OUTPUT/test-r8"
     "$BOOST_OUTPUT/test-r8" | tee "$BOOST_OUTPUT/r8-equivalence.txt"
     python3 -B "$BOOST_ROOT/apply_elden.py" "$PWD"
+    python3 -B "$BOOST_ROOT/apply_er5.py" "$PWD/src/freedreno/vulkan"
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_elden.cc" -o "$BOOST_OUTPUT/test-elden"
     "$BOOST_OUTPUT/test-elden"
     git diff --check
@@ -46,5 +47,5 @@ git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.t
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-cp "$ROOT"/{apply_elden.py,tu_elden.h,test_elden.cc} "$BOOST_OUTPUT/"
+cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc} "$BOOST_OUTPUT/"
 (cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)
