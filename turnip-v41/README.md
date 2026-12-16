@@ -10,7 +10,9 @@ barriers and shadow alpha tests are unchanged.
 ## What to measure
 
 * Ordered, complete 64-byte-slot graphics templates can group adjacent
-  inputs by type. The original encoders read fresh payloads in order.
+  inputs by type. The grouped path needs eight or more entries and
+  at least three entries per run on average. Short and alternating
+  templates keep the flat loop. Both paths read fresh payloads in order.
   Unsupported layouts still use the previous path. A complete set-zero
   push with no dynamic or inline data updates the binding directly.
 * Incremental updates omit repeated disables of an already disabled

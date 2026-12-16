@@ -20,7 +20,7 @@ er8_stride(unsigned type)
 
 template<class Entry>
 static inline unsigned
-er8_plan(er8_run *runs, const Entry *entries, unsigned count)
+er8_collect(er8_run *runs, const Entry *entries, unsigned count)
 {
    if (count > 64)
       return 0;
@@ -44,6 +44,18 @@ er8_plan(er8_run *runs, const Entry *entries, unsigned count)
       }
    }
    return n;
+}
+
+// A run pays for a dispatch of its own. Do not replace the flat loop
+// for alternating types or short templates without enough locality.
+template<class Entry>
+static inline unsigned
+er8_plan(er8_run *runs, const Entry *entries, unsigned count)
+{
+   if (count < 8)
+      return 0;
+   const unsigned n = er8_collect(runs, entries, count);
+   return n * 3 <= count ? n : 0;
 }
 
 template<class Encode>

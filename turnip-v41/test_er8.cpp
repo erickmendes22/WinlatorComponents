@@ -3,7 +3,6 @@
 #include <cassert>
 #include <cstdio>
 #include <random>
-#include <vector>
 struct Entry {
    VkDescriptorType descriptor_type;
    size_t src_offset;
@@ -31,7 +30,8 @@ int main()
          e[i] = {type, offset, 16*i};
          offset += er8_stride(type);
       }
-      unsigned runs = er8_plan(plan, e, n);
+      unsigned runs = er8_collect(plan, e, n);
+      assert(er8_plan(plan,e,n) == (n >= 8 && 3*runs <= n ? runs : 0));
       assert(runs && runs <= n);
       unsigned pos = 0;
       er8_encode(plan, runs, words, data,
@@ -62,6 +62,13 @@ int main()
       assert(!er8_plan(plan,e,64));
       e[32] = backup;
    }
+   assert(!er8_plan(plan,e,7));
+   for (unsigned i = 0; i < 64; ++i)
+      e[i].descriptor_type = types[i%2];
+   assert(!er8_plan(plan,e,64));
+   for (unsigned i = 0; i < 64; ++i)
+      e[i].descriptor_type = types[i/16];
+   assert(er8_plan(plan,e,64) == 4);
    bool disabled = false;
    assert(er8_emit_load(true,true,true,disabled));
    assert(!er8_emit_load(true,true,true,disabled));
