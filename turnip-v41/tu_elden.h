@@ -22,3 +22,12 @@ static inline bool er_batch_sets(unsigned gen, bool full, bool samples, bool top
 {
    return (gen == 7 || gen == 8) && !full && !samples && !topology && !lines && !tess;
 }
+
+// A short resumed MRT pass would have to load and store the full tile set.
+// Leave full clears, single targets and sustained overdraw to the profiler.
+static inline bool er_resume_sysmem(unsigned gen, unsigned w, unsigned h, unsigned layers,
+                                    unsigned draws, unsigned preserved)
+{
+   return gen == 8 && w == 1280 && h == 720 && layers == 1 &&
+          draws >= 5 && draws <= 16 && preserved >= 3;
+}

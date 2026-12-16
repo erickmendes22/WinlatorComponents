@@ -81,3 +81,21 @@ s=p.read_text()
 s=edit(s,'      algorithm algo = algorithm::DEFAULT;', '''      algorithm algo = device->physical_device->info->chip == 8 ?
          algorithm::PROFILED : algorithm::DEFAULT;''')
 p.write_text(s)
+
+s=edit(s,'      return std::nullopt;\n   }();\n\n   if (can_early_return', '''      if (config.is_enabled(algorithm::PROFILED) && pass->attachment_count >= 3 &&
+          rp_state->drawcall_count <= 16) {
+         unsigned preserved = 0;
+         for (unsigned i = 0; i < pass->attachment_count; i++)
+            preserved += pass->attachments[i].load && pass->attachments[i].store;
+         if (er_resume_sysmem(device->physical_device->info->chip, framebuffer->width,
+                               framebuffer->height, framebuffer->layers,
+                               rp_state->drawcall_count, preserved)) {
+            early_return_reason = "ER3 short resumed MRT";
+            return render_mode::SYSMEM;
+         }
+      }
+      return std::nullopt;
+   }();
+
+   if (can_early_return''')
+p.write_text('#include "tu_elden.h"\n'+s)

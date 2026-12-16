@@ -3,6 +3,12 @@
 #include <random>
 #include "tu_elden.h"
 int main(){
+   for(unsigned d=0;d<=64;d++) for(unsigned a=0;a<=6;a++){
+      assert(er_resume_sysmem(8,1280,720,1,d,a)==(d>=5 && d<=16 && a>=3));
+      assert(!er_resume_sysmem(7,1280,720,1,d,a));
+      assert(!er_resume_sysmem(8,1280,720,2,d,a));
+      assert(!er_resume_sysmem(8,4096,4096,1,d,a));
+   }
    for(unsigned gen=6;gen<=8;gen++) for(unsigned m=0;m<32;m++){
       bool batch=er_batch_sets(gen,m&1,m&2,m&4,m&8,m&16);
       assert(batch==(gen>=7 && !m));

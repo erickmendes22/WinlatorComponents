@@ -1,4 +1,4 @@
-name: Build Turnip V41 Elden Ring ER2
+name: Build Turnip V41 Elden Ring ER3
 on:
   push:
     branches: [turnip-v41-elden-ring]
@@ -37,21 +37,21 @@ jobs:
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Elden_Ring_ER2.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Elden_Ring_ER3.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Elden-Ring-ER2
+          name: Turnip-V41-Elden-Ring-ER3
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Elden-Ring-ER2-source
+          name: Turnip-V41-Elden-Ring-ER3-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
