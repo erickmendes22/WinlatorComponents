@@ -1,31 +1,42 @@
-# Turnip V41 Elden Ring ER7
+# Turnip V41 Elden Ring ER8
 
-This experimental A8xx driver builds on ER6 (3518a68c) and pinned Mesa da3f9ea.
-It retains ER6's 1x lowering, dead color export elimination, LRZ policy and
-atlas render mode. It does not force VRS, change resolution, relax barriers
-or turn off alpha-tested shadows.
+Experimental Android A8xx build based on ER7 (55bf2dd) and Mesa da3f9ea.
+The ER7 trial schedule helped some synthetic shaders but was unused in
+the sampled game shaders. ER8 keeps the ER6 shader path and ER7's
+three-target G-buffer and LRZ checks. It removes the extra shader compile
+and the per-draw MRT logging. Resolution, precision, sampling policy,
+barriers and shadow alpha tests are unchanged.
 
-For eligible fixed 1x D16 and three-target G-buffer shaders with demote, it
-compiles an alternative IR3 schedule on a cache miss. This favors ready
-alpha dependencies and simplifies repeated demote predicates. The trial
-can use half color exports only when the source was already half with
-optional zero/one channels. The shader cache key includes specialization.
+## What to measure
 
-ER7 mask=ff is the colorless path. Mask 18 is hexadecimal and denotes
-unused targets 3 and 4. Values separated by / are base and trial stats,
-except total which counts accepted and tried variants per thread and group.
-Only used=1 selects the trial. The installed variant retains the ER6
-sample and depth constraints. The extra compile can increase cold starts.
+* Ordered, complete 64-byte-slot graphics templates can group adjacent
+  inputs by type. The original encoders read fresh payloads in order.
+  Unsupported layouts still use the previous path. A complete set-zero
+  push with no dynamic or inline data updates the binding directly.
+* Incremental updates omit repeated disables of an already disabled
+  descriptor prefetch group. Full state restores, live groups, base
+  updates and cache invalidations are still emitted.
+* Short KGSL command lists start in the submit allocation and grow on
+  demand. WAIT_ALL can use one kernel wait for resolved timestamps on
+  the same queue and context, retaining the absolute deadline. Mixed
+  states and ambiguous timestamp ranges use the original wait loop.
 
-The exact 3+2 G-buffer shape uses three SP/RB destinations with identity
-mapping. For dynamic blend state the LRZ partial-write check counts the
-three actual attachments when all are written by the bound shader with
-full masks. Discard still prohibits LRZ writes on its own draw.
-ER7 MRT 5->3 and full3 log per-thread state emission and classification.
+Log counters are cumulative per thread. ER8 thread reports planned
+template uses, fast set-zero binds and empty-load-skips (three dwords
+per group). ER8 KGSL reports coalesced waits on the first hit and at
+4096 boundaries. These count work avoided, not time saved.
 
-The workflow checks NIR, IR3, descriptor handling and FDL encoding.
-The synthetic ER6/ER7 A830 and A840 comparison uses host compilation.
-Instruction positions and modeled stalls are static metrics. Check GPU
-times and image quality on the same save and camera after warming both
-drivers, separating inter-submit gaps from the GPU workloads.
-Install the ZIP containing meta.json and libvulkan_freedreno.so at the root.
+## Build and compare
+
+Run the GitHub Actions workflow on turnip-v41-elden-ring-er8. It applies
+er8.patch directly after er6.patch. Historical ER7 shader trial files
+are unused. The host tests cover descriptor traversal, disabled state
+transitions, timestamp wraparound and fallbacks as well as the previous
+MRT, NIR, render-mode and FDL tests.
+
+Install the driver artifact ZIP with meta.json and libvulkan_freedreno.so
+at the root. Keep ER7 installed for rollback. Warm each build on the same
+save, camera path, settings and thermal conditions. Check shadows, foliage,
+lighting and stability before comparing CPU time per frame, p99, GPU
+work excluding inter-submit gaps, and the gaps separately. Compare
+windows with similar draw counts. No on-device gains are assumed.
