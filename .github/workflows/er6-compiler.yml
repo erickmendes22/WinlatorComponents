@@ -1,0 +1,48 @@
+name: Check synthetic ER6 shaders on IR3
+on:
+  push:
+    branches: [turnip-v41-elden-ring-er6-check]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Turnip-V41-Elden-Ring-ER5-source
+          run-id: 49869499346
+          github-token: ${{ github.token }}
+          path: original
+      - name: Build host IR3 with the ER5 sources and ER6 optimization functions
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-pyelftools ninja-build flex bison python3-pip glslang-tools pkg-config libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev python3-yaml
+          python3 -m pip install --break-system-packages meson mako
+          mkdir mesa
+          tar -xzf original/mesa-base.tar.gz -C mesa
+          git apply --directory=mesa original/mesa.patch
+          cd mesa
+          cp ../turnip-v41/{er6_ir3.cpp,er6_nir.h} src/freedreno/ir3/
+          cat >> src/freedreno/ir3/meson.build <<'MESON'
+
+          executable('er6_ir3', 'er6_ir3.cpp',
+            link_with: libfreedreno_ir3,
+            link_args: ld_args_build_id,
+            dependencies: [idep_libir3decode, idep_mesautil, idep_nir],
+            include_directories: [inc_freedreno, inc_include, inc_src],
+            build_by_default: false)
+          MESON
+          meson setup out --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dvideo-codecs=
+          ninja -C out src/freedreno/ir3/er6_ir3
+          out/src/freedreno/ir3/er6_ir3 | tee ../er6-static.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ER6-IR3-static-comparison
+          path: er6-static.txt
