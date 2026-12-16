@@ -1,0 +1,188 @@
+diff --git a/src/freedreno/ir3/ir3.c b/src/freedreno/ir3/ir3.c
+index c09fb1b..0930722 100644
+--- a/src/freedreno/ir3/ir3.c
++++ b/src/freedreno/ir3/ir3.c
+@@ -493,6 +493,12 @@ ir3_collect_info(struct ir3_shader_variant *v)
+             }
+          }
+ 
++         if (!in_preamble && is_kill_or_demote(instr)) {
++            if (!info->er7_kills++)
++               info->er7_first_kill = info->instrs_count;
++            info->er7_last_kill = info->instrs_count;
++         }
++
+          if ((instr->opc == OPC_NOP) && (instr->flags & IR3_INSTR_EQ)) {
+             info->last_helper = info->instrs_count;
+             has_eq = true;
+diff --git a/src/freedreno/ir3/ir3.h b/src/freedreno/ir3/ir3.h
+index ae06b11..9c08939 100644
+--- a/src/freedreno/ir3/ir3.h
++++ b/src/freedreno/ir3/ir3.h
+@@ -71,6 +71,7 @@ struct ir3_info {
+    /* estimate of number of cycles stalled on (sy) */
+    uint32_t systall;
+ 
++   uint32_t er7_first_kill, er7_last_kill, er7_kills;
+    uint32_t last_baryf; /* instruction # of last varying fetch */
+ 
+    uint32_t last_helper; /* last instruction to use helper invocations */
+@@ -2321,7 +2322,7 @@ bool ir3_imm_const_to_preamble(struct ir3 *ir, struct ir3_shader_variant *so);
+ 
+ /* scheduling: */
+ bool ir3_sched_add_deps(struct ir3 *ir);
+-int ir3_sched(struct ir3 *ir);
++int ir3_sched(struct ir3 *ir, bool cutout);
+ 
+ struct ir3_context;
+ bool ir3_postsched(struct ir3 *ir, struct ir3_shader_variant *v);
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index ebfca47..39b0a50 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -6165,7 +6165,7 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
+    /* At this point, all the dead code should be long gone: */
+    assert(!IR3_PASS(ir, ir3_dce, so));
+ 
+-   ret = ir3_sched(ir);
++   ret = ir3_sched(ir, so->shader_options.er7_cutout_schedule);
+    if (ret) {
+       DBG("SCHED failed!");
+       goto out;
+diff --git a/src/freedreno/ir3/ir3_disk_cache.cpp b/src/freedreno/ir3/ir3_disk_cache.cpp
+index 570eb3b..19fbb23 100644
+--- a/src/freedreno/ir3/ir3_disk_cache.cpp
++++ b/src/freedreno/ir3/ir3_disk_cache.cpp
+@@ -81,6 +81,9 @@ ir3_disk_cache_init_shader_key(struct ir3_compiler *compiler,
+    _mesa_blake3_update(&ctx, &shader->options.nir_options,
+                      sizeof(shader->options.nir_options));
+ 
++   _mesa_blake3_update(&ctx, &shader->options.er7_cutout_schedule,
++                       sizeof(shader->options.er7_cutout_schedule));
++
+    /* Note that on some gens stream-out is lowered in ir3 to stg.  For later
+     * gens we maybe don't need to include stream-out in the cache key.
+     */
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+index 5fbc460..d9b5bea 100644
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -89,6 +89,7 @@ struct ir3_sched_ctx {
+    struct ir3_instruction *split; /* most-recently-split a0/a1 producer */
+ 
+    int remaining_kills;
++   bool cutout;
+    int remaining_tex;
+ 
+    unsigned visit_gen;
+@@ -990,6 +991,23 @@ choose_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes)
+    if (chosen)
+       return chosen->instr;
+ 
++   /* ER7 trial only. IR3 already holds back unrelated texture loads.
++    * Also prefer ready alpha dependencies over unrelated ALU, after
++    * mandatory meta instructions. Keep all address and sync checks. */
++   if (ctx->cutout && ctx->remaining_kills) {
++      foreach_sched_node (n, &ctx->dag->heads) {
++         if (!n->kill_path || node_delay(ctx, n) || should_defer(ctx, n->instr) ||
++             !check_instr(ctx, notes, n->instr))
++            continue;
++         if (is_kill_or_demote(n->instr))
++            return n->instr;
++         if (!chosen || n->max_delay > chosen->max_delay)
++            chosen = n;
++      }
++      if (chosen)
++         return chosen->instr;
++   }
++
+    chosen = choose_instr_dec(ctx, notes, true);
+    if (chosen)
+       return chosen->instr;
+@@ -1351,11 +1369,12 @@ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+ }
+ 
+ int
+-ir3_sched(struct ir3 *ir)
++ir3_sched(struct ir3 *ir, bool cutout)
+ {
+    struct ir3_sched_ctx *ctx = rzalloc(NULL, struct ir3_sched_ctx);
+ 
+    ctx->ir = ir;
++   ctx->cutout = cutout;
+    ctx->compiler = ir->compiler;
+ 
+    foreach_block (block, &ir->block_list) {
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index cfe5dc2..d26c5a2 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -622,6 +622,7 @@ struct ir3_shader_options {
+     * anywhere (e.g., as the target of alias.rt).
+     */
+    bool fragdata_dynamic_remap;
++   bool er7_cutout_schedule;
+ };
+ 
+ struct ir3_shader_output {
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 8776d21..071b2ff 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2031,6 +2031,11 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+                if (g.rp->color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
+                   fs.er6_drop |= 1u << i;
+          }
++         fs.er7_cutout = (n == 0 && g.rp->depth_attachment_format == VK_FORMAT_D16_UNORM) ||
++            ((n == 3 || (n == 5 && fs.er6_drop == 0x18)) &&
++             g.rp->color_attachment_formats[0] == VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
++             g.rp->color_attachment_formats[1] == VK_FORMAT_R8G8B8A8_UNORM &&
++             g.rp->color_attachment_formats[2] == VK_FORMAT_R8G8B8A8_SRGB);
+       }
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 9b94e7c..d54f9e8 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -5,6 +5,7 @@
+ 
+ #include "tu_shader.h"
+ #include "er6_nir.h"
++#include "er7_ir3.h"
+ 
+ #include <initializer_list>
+ 
+@@ -3841,12 +3842,18 @@ tu_shader_create(struct tu_device *dev,
+       .nir_options = nir_options,
+    };
+ 
++   nir_shader *trial = key->er7_cutout && er7_eligible(nir)
++      ? nir_shader_clone(nullptr, nir) : nullptr;
+    struct ir3_shader *ir3_shader =
+       ir3_shader_from_nir(dev->compiler, nir, &options);
+ 
+    shader->variant =
+       ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);
+ 
++   if (trial)
++      shader->variant = er7_choose(shader->variant, trial, dev->compiler,
++                                   options, ir3_key, executable_info, key->er6_drop, false);
++
+    if (ir3_exceeds_safe_constlen(shader->variant)) {
+       struct ir3_shader_key safe_constlen_key = *ir3_key;
+       safe_constlen_key.safe_constlen = true;
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 4d599f8..df9b6cd 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -152,7 +152,8 @@ struct tu_shader_key {
+    bool er6_single : 1;
+    bool er6_discard : 1;
+    uint32_t er6_drop : 8;
+-   uint32_t padding : 13;
++   bool er7_cutout : 1;
++   uint32_t padding : 12;
+ 
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+ 
