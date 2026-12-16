@@ -16,3 +16,9 @@ static inline bool er_single_ssbo(bool s16, bool isam, bool s8)
 {
    return s16 && isam && !s8;
 }
+
+static inline bool er_batch_sets(unsigned gen, bool full, bool samples, bool topology,
+                                 bool lines, bool tess)
+{
+   return (gen == 7 || gen == 8) && !full && !samples && !topology && !lines && !tess;
+}

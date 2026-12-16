@@ -26,10 +26,7 @@ s=s[:a]+'''   const unsigned gen = cmd->device->physical_device->info->chip;
    }
    // Keep stride updates and any state invalidations. Reuse only the immutable
    // stream belonging to this command buffer. Never cache guest handles.
-   if (!rebuild) {
-      cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;
-      return;
-   }
+   if (!rebuild) return;
 
 '''+alloc+s[b:]
 for offset in ('lo','offset'):
@@ -52,3 +49,35 @@ s=edit(s,'   write_buffer_descriptor_addr<CHIP>(device, dst, &addr);','''   if c
    }
    write_buffer_descriptor_addr<CHIP>(device, dst, &addr);''')
 p.write_text('#include "tu_elden.h"\n'+s)
+
+# Batch the descriptor state only on draws with no intervening MSAA writes.
+p=root/'tu_cmd_buffer.cc'
+s=p.read_text()
+s=edit(s,'''tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+                         VkPipelineBindPoint bind_point)''','''tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+                         VkPipelineBindPoint bind_point, bool batch_sets = false)''')
+s=edit(s,'''      if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+         tu_cs_emit_pkt7(&cmd->draw_cs, CP_SET_DRAW_STATE, 3);''','''      if (!batch_sets && !(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+         tu_cs_emit_pkt7(&cmd->draw_cs, CP_SET_DRAW_STATE, 3);''')
+s=edit(s,'''   if (dirty & TU_CMD_DIRTY_DESC_SETS)
+      tu6_emit_descriptor_sets<CHIP>(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);''','''   const bool batch_sets = (dirty & TU_CMD_DIRTY_DESC_SETS) &&
+      er_batch_sets(cmd->device->physical_device->info->chip,
+                    (dirty | cmd->state.dirty) & TU_CMD_DIRTY_DRAW_STATE,
+                    BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty, MESA_VK_DYNAMIC_MS_RASTERIZATION_SAMPLES),
+                    BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty, MESA_VK_DYNAMIC_IA_PRIMITIVE_TOPOLOGY),
+                    BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty, MESA_VK_DYNAMIC_RS_LINE_MODE),
+                    cmd->state.dirty & TU_CMD_DIRTY_TES);
+   if (dirty & TU_CMD_DIRTY_DESC_SETS)
+      tu6_emit_descriptor_sets<CHIP>(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, batch_sets);''')
+s=edit(s,'         util_bitcount(dynamic_draw_state_dirty) +','         unsigned(batch_sets) + util_bitcount(dynamic_draw_state_dirty) +')
+s=edit(s,'''      if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_CONST, cmd->state.shader_const);''','''      if (batch_sets)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DESC_SETS, cmd->state.desc_sets);
+      if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_CONST, cmd->state.shader_const);''')
+p.write_text(s)
+p=root/'tu_autotune.cc'
+s=p.read_text()
+s=edit(s,'      algorithm algo = algorithm::DEFAULT;', '''      algorithm algo = device->physical_device->info->chip == 8 ?
+         algorithm::PROFILED : algorithm::DEFAULT;''')
+p.write_text(s)
