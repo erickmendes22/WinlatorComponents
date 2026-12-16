@@ -17,10 +17,10 @@ assert struct.unpack_from('<HH',binary,16) == (3,183)
 assert meta["driverVersion"] == "Vulkan 1.4.370", meta
 assert "da3f9ea9b11fc3cf1967a4893a6a78d284652d52" in meta["description"], meta
 assert b"libc.so.6\x00" not in binary
-meta["packageVersion"] = "ER3"
-meta["name"] = "Turnip V41 Elden Ring ER3"
-meta["description"] = "Mesa da3f9ea V41 Patched Gen7/8. Elden Ring ER3: short MRT resume path, profiled render passes and batched draw state with ER1 vertex and storage optimizations."
-target = out / "Turnip_V41_Elden_Ring_ER3.zip"
+meta["packageVersion"] = "ER4"
+meta["name"] = "Turnip V41 Elden Ring ER4"
+meta["description"] = "Mesa da3f9ea V41 Patched Gen7/8. Elden Ring ER4: MRT, dual color and small atlas resumes, profiled render passes and batched draw state with ER1 vertex and storage optimizations."
+target = out / "Turnip_V41_Elden_Ring_ER4.zip"
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)

@@ -82,15 +82,21 @@ s=edit(s,'      algorithm algo = algorithm::DEFAULT;', '''      algorithm algo =
          algorithm::PROFILED : algorithm::DEFAULT;''')
 p.write_text(s)
 
-s=edit(s,'      return std::nullopt;\n   }();\n\n   if (can_early_return', '''      if (config.is_enabled(algorithm::PROFILED) && pass->attachment_count >= 3 &&
-          rp_state->drawcall_count <= 16) {
+s=edit(s,'      return std::nullopt;\n   }();\n\n   if (can_early_return', '''      if (config.is_enabled(algorithm::PROFILED) && pass->attachment_count &&
+          rp_state->drawcall_count <= 24 && !cmd_state->per_layer_render_area) {
          unsigned preserved = 0;
          for (unsigned i = 0; i < pass->attachment_count; i++)
             preserved += pass->attachments[i].load && pass->attachments[i].store;
-         if (er_resume_sysmem(device->physical_device->info->chip, framebuffer->width,
-                               framebuffer->height, framebuffer->layers,
-                               rp_state->drawcall_count, preserved)) {
-            early_return_reason = "ER3 short resumed MRT";
+         const auto area = cmd_state->render_areas[0].extent;
+         const unsigned cls = er_direct_class(device->physical_device->info->chip, framebuffer->width,
+              framebuffer->height, framebuffer->layers, rp_state->drawcall_count, preserved,
+              pass->attachment_count, area.width, area.height);
+         if (cls) {
+            static thread_local unsigned counts[5]{};
+            if ((++counts[cls] & 4095u)==1)
+               fprintf(stderr,"ER4 direct candidates MRT=%u extended=%u dual=%u atlas=%u\\n",
+                       counts[1],counts[2],counts[3],counts[4]);
+            early_return_reason = "ER4 resumed attachments";
             return render_mode::SYSMEM;
          }
       }
@@ -98,4 +104,4 @@ s=edit(s,'      return std::nullopt;\n   }();\n\n   if (can_early_return', '''  
    }();
 
    if (can_early_return''')
-p.write_text('#include "tu_elden.h"\n'+s)
+p.write_text('#include <cstdio>\n#include "tu_elden.h"\n'+s)

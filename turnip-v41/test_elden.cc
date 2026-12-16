@@ -3,6 +3,13 @@
 #include <random>
 #include "tu_elden.h"
 int main(){
+   for(unsigned d=0;d<90;d++){
+      assert((er_direct_class(8,4096,4096,1,d,1,1,1024,2048)==4)==(d>=5 && d<=16));
+      assert(!er_direct_class(8,4096,4096,1,d,1,1,1025,2048));
+      assert((er_direct_class(8,1280,720,1,d,2,3,1280,720)==3)==(d>=5 && d<=8));
+      assert((er_direct_class(8,1280,720,1,d,3,4,1280,720)==2)==(d>=17 && d<=24));
+      assert(!er_direct_class(8,1280,720,1,d,0,4,1280,720));
+   }
    for(unsigned d=0;d<=64;d++) for(unsigned a=0;a<=6;a++){
       assert(er_resume_sysmem(8,1280,720,1,d,a)==(d>=5 && d<=16 && a>=3));
       assert(!er_resume_sysmem(7,1280,720,1,d,a));

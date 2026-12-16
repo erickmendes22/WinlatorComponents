@@ -31,3 +31,16 @@ static inline bool er_resume_sysmem(unsigned gen, unsigned w, unsigned h, unsign
    return gen == 8 && w == 1280 && h == 720 && layers == 1 &&
           draws >= 5 && draws <= 16 && preserved >= 3;
 }
+
+// Do not pay the binning and tile reload cost on short stored subrects.
+static inline unsigned er_direct_class(unsigned gen, unsigned w, unsigned h, unsigned layers,
+                                      unsigned draws, unsigned kept, unsigned attachments,
+                                      unsigned rw, unsigned rh) {
+   if (er_resume_sysmem(gen,w,h,layers,draws,kept)) return 1;
+   if (gen!=8 || layers!=1 || draws<5 || !rw || !rh || rw>w || rh>h) return 0;
+   if (w==1280 && h==720 && kept>=3 && draws<=24) return 2;
+   if (w==1280 && h==720 && kept==2 && attachments<=3 && draws<=8) return 3;
+   if (w==4096 && h==4096 && kept==1 && attachments==1 && draws<=16 &&
+       uint64_t(rw)*rh<=2097152) return 4;
+   return 0;
+}
