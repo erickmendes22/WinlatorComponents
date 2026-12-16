@@ -1,7 +1,7 @@
-name: Build Turnip V41 A7xx/A8xx Boost
+name: Build Turnip V41 Elden Ring ER1
 on:
   push:
-    branches: [turnip-v41-a7xx]
+    branches: [turnip-v41-elden-ring]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,28 +37,27 @@ jobs:
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Patched_A7xx_A8xx_Boost_R12.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Elden_Ring_ER1.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R12
+          name: Turnip-V41-Elden-Ring-ER1
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Patched-A7xx-A8xx-Boost-R12-source
+          name: Turnip-V41-Elden-Ring-ER1-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
             turnip-v41/dist/recipe-original.tar.gz
             turnip-v41/dist/*.py
             turnip-v41/dist/*.sh
-            turnip-v41/dist/fast.S
             turnip-v41/dist/README.md
             turnip-v41/dist/*.h
             turnip-v41/dist/*.cc

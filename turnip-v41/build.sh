@@ -22,6 +22,9 @@ new = '''    apply_variant_patches
     python3 -B "$BOOST_ROOT/apply_r8.py" "$PWD"
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_r8.cc" -o "$BOOST_OUTPUT/test-r8"
     "$BOOST_OUTPUT/test-r8" | tee "$BOOST_OUTPUT/r8-equivalence.txt"
+    python3 -B "$BOOST_ROOT/apply_elden.py" "$PWD"
+    c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_elden.cc" -o "$BOOST_OUTPUT/test-elden"
+    "$BOOST_OUTPUT/test-elden"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
@@ -43,14 +46,5 @@ git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.t
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-# Compile the additional plain-template loop against the freshly built
-# pinned Mesa Android ICD. Refuse any layout or instruction drift.
-cp "$ROOT"/{fast.S,make.sh,verify.py,apply_r11.py} "$BOOST_OUTPUT/"
-(
-    cd "$BOOST_OUTPUT"
-    bash make.sh
-    echo '4ff598db22d8c6bad2000bfb6130ae5846d0e5f379385e276d068f76c79d5319  fast.bin' | sha256sum -c -
-    python3 apply_r11.py
-    python3 verify.py
-    sha256sum -c SHA256SUMS
-)
+cp "$ROOT"/{apply_elden.py,tu_elden.h,test_elden.cc} "$BOOST_OUTPUT/"
+(cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)
