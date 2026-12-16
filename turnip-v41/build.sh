@@ -26,6 +26,20 @@ new = '''    apply_variant_patches
     python3 -B "$BOOST_ROOT/apply_er5.py" "$PWD/src/freedreno/vulkan"
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_elden.cc" -o "$BOOST_OUTPUT/test-elden"
     "$BOOST_OUTPUT/test-elden"
+    git apply "$BOOST_ROOT/er6.patch"
+    cp "$BOOST_ROOT"/er6_{pass,nir}.h src/freedreno/vulkan/
+    cp "$BOOST_ROOT/test_er6_nir.cpp" src/freedreno/vulkan/
+    cat >> src/freedreno/vulkan/meson.build <<'MESON'
+
+if not meson.is_cross_build()
+  executable('er6_nir_test', 'test_er6_nir.cpp',
+    dependencies: [idep_mesautil, idep_nir],
+    include_directories: [inc_include, inc_src],
+    build_by_default: false)
+endif
+MESON
+    c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$BOOST_ROOT/test_er6.cc" -o "$BOOST_OUTPUT/test-er6"
+    "$BOOST_OUTPUT/test-er6" | tee "$BOOST_OUTPUT/er6-test.txt"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
@@ -35,6 +49,8 @@ new = '''    apply_variant_patches
     meson setup "$BOOST_OUTPUT/host-fdl" "$PWD" --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dvideo-codecs=
     ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/fdl/fd6_ssbo_equivalence
     "$BOOST_OUTPUT/host-fdl/src/freedreno/fdl/fd6_ssbo_equivalence" | tee "$BOOST_OUTPUT/fdl-equivalence.txt"
+    ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/vulkan/er6_nir_test
+    "$BOOST_OUTPUT/host-fdl/src/freedreno/vulkan/er6_nir_test" | tee -a "$BOOST_OUTPUT/er6-test.txt"
     build_android
 '''
 assert s.count(old) == 1, "Exact V41 main hook missing"
@@ -47,5 +63,5 @@ git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.t
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc} "$BOOST_OUTPUT/"
+cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp} "$BOOST_OUTPUT/"
 (cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)

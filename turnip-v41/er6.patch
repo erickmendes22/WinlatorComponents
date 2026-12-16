@@ -1,0 +1,171 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index a82ce2d..9abc092 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1,5 +1,6 @@
+ #include <cstdio>
+ #include "tu_elden.h"
++#include "er6_pass.h"
+ /*
+  * Copyright © 2021 Igalia S.L.
+  * SPDX-License-Identifier: MIT
+@@ -1939,6 +1940,40 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+             return render_mode::SYSMEM;
+          }
+       }
++      // The dynamic framebuffer dimensions are offset + area, not image
++      // dimensions. A quadrant of the 4K atlas often looks like a 1K FB.
++      if (config.is_enabled(algorithm::PROFILED) && can_early_return &&
++          device->physical_device->info->chip == 8 && framebuffer->layers == 1 &&
++          rp_state->drawcall_count >= 5 && rp_state->drawcall_count <= 40 &&
++          !cmd_state->per_layer_render_area && cmd_state->attachments &&
++          pass->attachment_count && pass->attachment_count <= 4 &&
++          pass->subpass_count == 1 && !pass->has_fdm && !pass->has_msrtss &&
++          !pass->subpasses[0].resolve_count && !pass->subpasses[0].unresolve_count &&
++          !pass->subpasses[0].feedback_loop_color && !pass->subpasses[0].feedback_loop_ds &&
++          !pass->subpasses[0].raster_order_attachment_access &&
++          cmd_state->attachments[0]) {
++         const auto extent = cmd_state->attachments[0]->vk.extent;
++         unsigned loaded = 0, stored = 0;
++         bool clear = false;
++         for (unsigned i = 0; i < pass->attachment_count; ++i) {
++            const auto &a = pass->attachments[i];
++            loaded += a.load;
++            stored += a.store;
++            clear |= a.clear_mask != 0;
++         }
++         const unsigned type = er6_resume(8, rp_state->drawcall_count,
++             extent.width, extent.height, pass->attachment_count,
++             pass->attachments[0].format == VK_FORMAT_D16_UNORM,
++             loaded, stored, pass->subpasses[0].samples, clear);
++         if (type) {
++            static thread_local unsigned hits[4]{};
++            if ((++hits[type] & 4095u) == 1)
++               fprintf(stderr, "ER6 direct thread: atlas=%u mrt=%u dual=%u\n",
++                       hits[1], hits[2], hits[3]);
++            early_return_reason = "ER6 resumed view";
++            return render_mode::SYSMEM;
++         }
++      }
+       return std::nullopt;
+    }();
+ 
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 45d9454..8776d21 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1999,6 +1999,39 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+       keys[MESA_SHADER_FRAGMENT].force_sample_interp =
+          !limit_interpolation && !builder->rasterizer_discard &&
+          msaa_info && msaa_info->sampleShadingEnable;
++
++      const auto &g = builder->graphics_state;
++      auto &fs = keys[MESA_SHADER_FRAGMENT];
++      // Do not specialize shader objects or libraries on missing output state.
++      if (builder->device->physical_device->info->chip == 8 &&
++          !builder->num_libraries && stage_infos[MESA_SHADER_FRAGMENT] &&
++          (builder->state & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) &&
++          !(builder->create_flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
++          !builder->rasterizer_discard && !builder->fragment_density_map &&
++          !fs.custom_resolve && !fs.emulate_alpha_to_coverage &&
++          g.ms && g.rp && vk_render_pass_state_has_attachment_info(g.rp) &&
++          !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_RASTERIZATION_SAMPLES) &&
++          !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_SAMPLE_LOCATIONS_ENABLE) &&
++          !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE) &&
++          !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_FSR) &&
++          g.ms->rasterization_samples == VK_SAMPLE_COUNT_1_BIT &&
++          !g.ms->alpha_to_coverage_enable && !g.ms->sample_locations_enable &&
++          (!g.fsr || vk_fragment_shading_rate_is_disabled(g.fsr))) {
++         fs.er6_single = true;
++         fs.force_sample_interp = false;
++         const unsigned n = g.rp->color_attachment_count;
++         fs.er6_discard = n == 0 || (n >= 3 && n <= 8);
++         if (n == 0) {
++            fs.er6_drop = 0xff;
++         } else if (n <= 8 && g.cal &&
++                    !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP) &&
++                    vk_color_attachment_location_state_is_identity(g.cal)) {
++            // Never infer a dead export from a dynamic color write mask.
++            for (unsigned i = 0; i < n; ++i)
++               if (g.rp->color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
++                  fs.er6_drop |= 1u << i;
++         }
++      }
+    }
+ 
+    unsigned char pipeline_blake3[BLAKE3_KEY_LEN];
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index cd72328..9b94e7c 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "tu_shader.h"
++#include "er6_nir.h"
+ 
+ #include <initializer_list>
+ 
+@@ -276,6 +277,8 @@ tu_spirv_to_nir(struct tu_device *dev,
+    NIR_PASS(_, nir, nir_opt_combine_stores, nir_var_all);
+ 
+    NIR_PASS(_, nir, nir_lower_system_values);
++   if (stage == MESA_SHADER_FRAGMENT && key->er6_single)
++      er6_center_fs(nir);
+    NIR_PASS(_, nir, nir_lower_is_helper_invocation);
+ 
+    if (key->lower_view_index_to_device_index)
+@@ -3737,6 +3740,21 @@ tu_lower_nir(struct tu_device *dev,
+ 
+    ir3_nir_lower_io(nir);
+ 
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er6_single) {
++      const bool pruned = er6_prune_fs(nir, key->er6_drop);
++      // IR3 already prioritizes the kill chain inside a block. Use Mesa's
++      // earlier SSA pass to expose that chain before linking and scheduling.
++      bool moved = false;
++      if (key->er6_discard && nir->info.fs.uses_discard &&
++          !nir->info.writes_memory && !nir->info.fs.uses_fbfetch_output)
++         NIR_PASS(moved, nir, nir_opt_move_discards_to_top);
++      static thread_local unsigned count, removed, early;
++      removed += pruned;
++      early += moved;
++      if ((++count & 255u) == 1 || (pruned && removed == 1) || (moved && early == 1))
++         fprintf(stderr, "ER6 FS thread: 1x=%u pruned=%u moved=%u\n", count, removed, early);
++   }
++
+    if (key->emulate_alpha_to_coverage)
+       lower_alpha_to_coverage(nir);
+ }
+@@ -3881,6 +3899,14 @@ tu_shader_create(struct tu_device *dev,
+    case MESA_SHADER_FRAGMENT: {
+       const struct ir3_shader_variant *fs = shader->variant;
+       shader->fs.sample_shading = fs->sample_shading;
++      if (key->er6_discard && fs->has_kill) {
++         static thread_local unsigned reports;
++         if (reports++ < 12)
++            fprintf(stderr, "ER6 ir3: drop=%02x sample=%u inst=%u regs=%d half=%d waves=%d stp=%u ldp=%u\n",
++                    unsigned(key->er6_drop), unsigned(fs->sample_shading), fs->info.instrs_count,
++                    fs->info.max_reg + 1, fs->info.max_half_reg + 1, int(fs->info.max_waves),
++                    fs->info.stp_count, fs->info.ldp_count);
++      }
+       shader->fs.has_fdm = key->fragment_density_map;
+       if (fs->has_kill || fs->writes_smask)
+          shader->fs.lrz.status |= TU_LRZ_FORCE_DISABLE_WRITE;
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index cc9f4e8..4d599f8 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -148,7 +148,11 @@ struct tu_shader_key {
+    bool lower_view_index_to_device_index : 1;
+    bool custom_resolve : 1;
+    bool emulate_alpha_to_coverage : 1;
+-   uint32_t padding : 23;
++   // ER6 static FS specialization is part of the pipeline cache hash.
++   bool er6_single : 1;
++   bool er6_discard : 1;
++   uint32_t er6_drop : 8;
++   uint32_t padding : 13;
+ 
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+ 
