@@ -54,5 +54,28 @@ int main()
       cb.attachments[i].blend_enable=false;
    }
    rp.color_attachment_count=3; assert(!ok());
+   rp.color_attachment_count=5;
+   auto five = [&]{return er14_five_rt(&cb,&cal,&rp,false,false);};
+   assert(!five());
+   rp.color_attachment_formats[3]=VK_FORMAT_R8G8_UNORM;
+   rp.color_attachment_formats[4]=VK_FORMAT_R16G16B16A16_SFLOAT;
+   assert(five() && !ok());
+   for (unsigned i=0;i<5;++i) {
+      auto fmt=rp.color_attachment_formats[i];
+      rp.color_attachment_formats[i]=VK_FORMAT_UNDEFINED;
+      assert(!five());
+      rp.color_attachment_formats[i]=fmt;
+      cal.color_map[i]=(i+1)%5;
+      assert(!five());
+      cal.color_map[i]=i;
+      cb.attachments[i].blend_enable=true;
+      assert(!five());
+      cb.attachments[i].blend_enable=false;
+   }
+   assert(!er14_five_rt(&cb,&cal,&rp,true,false));
+   assert(!er14_five_rt(&cb,&cal,&rp,false,true));
+   cb.logic_op_enable=true; assert(!five()); cb.logic_op_enable=false;
+   rp.custom_resolve=true; assert(!five()); rp.custom_resolve=false;
+   assert(five());
    puts("ER7 MRT: 131072 write states plus topology, remap, blending, coverage and resolve guards passed");
 }

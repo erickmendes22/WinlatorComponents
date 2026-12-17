@@ -1,0 +1,38 @@
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -156,5 +156,6 @@
+    bool er11_vertex_opt : 1;
+    uint32_t er6_drop : 8;
+-   uint32_t padding : 10;
++   bool er14_five : 1;
++   uint32_t padding : 9;
+
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2024,10 +2024,14 @@
+          // The A830 trial lost issue slots to SS/SY stalls in five
+          // secondary cutouts. Enable only the tested A840 chip ID.
+-         fs.er11_sat_exports =
++         const bool fixed_exports =
+             chip_id == 0x44050a31 &&
+             !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_BLEND_ENABLES) &&
+             !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_LOGIC_OP_ENABLE) &&
+             !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP) &&
+-            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_ONE_ENABLE) &&
++            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_ONE_ENABLE);
++         fs.er14_five = fixed_exports &&
++            er14_five_rt(g.cb, g.cal, g.rp, g.ms->alpha_to_coverage_enable,
++                         g.ms->alpha_to_one_enable);
++         fs.er11_sat_exports = fixed_exports &&
+             er7_three_rt(g.cb, g.cal, g.rp, g.ms->alpha_to_coverage_enable,
+                          g.ms->alpha_to_one_enable);
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -293,4 +293,6 @@
+    if (stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
+       er11_opt_cutout(nir);
++   if (stage == MESA_SHADER_FRAGMENT && key->er14_five)
++      er14_five_exports(nir);
+    if (stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt)
+       NIR_PASS(_, nir, er11_shadow);

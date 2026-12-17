@@ -25,6 +25,7 @@ er11_sanitized_value(nir_scalar s)
    return x;
 }
 
+template <bool Five>
 static inline bool
 er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
 {
@@ -34,7 +35,8 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
    if (!nir_deref_mode_is(d, nir_var_shader_out) || d->deref_type != nir_deref_type_var)
       return false;
    const auto *v = d->var;
-   if (v->data.location < FRAG_RESULT_DATA0 || v->data.location > FRAG_RESULT_DATA2 ||
+   if (v->data.location < FRAG_RESULT_DATA0 ||
+       v->data.location > (Five ? FRAG_RESULT_DATA3 : FRAG_RESULT_DATA2) ||
        v->data.index || v->data.location_frac || v->type != glsl_vec4_type())
       return false;
    nir_def *value = i->src[1].ssa;
@@ -50,6 +52,8 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
       lanes[j] = nir_scalar_resolved(value, j);
       if (!(nir_intrinsic_write_mask(i) & (1u << j)))
          continue;
+      if (Five && v->data.location == FRAG_RESULT_DATA3 && j >= 2)
+         continue;
       nir_scalar x = er11_sanitized_value(lanes[j]);
       if (!x.def)
          continue;
@@ -64,6 +68,7 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
    return changed;
 }
 
+template <bool Five = false>
 static inline unsigned
 er11_saturate_exports(nir_shader *s)
 {
@@ -92,7 +97,7 @@ er11_saturate_exports(nir_shader *s)
       }
    }
    unsigned n = 0;
-   if (nir_shader_intrinsics_pass(s, er11_saturate_store, nir_metadata_control_flow, &n))
+   if (nir_shader_intrinsics_pass(s, er11_saturate_store<Five>, nir_metadata_control_flow, &n))
       NIR_PASS(_, s, nir_opt_dce);
    return n;
 }
@@ -385,4 +390,46 @@ er11_vertex_select(nir_shader *s)
    options.indirect_load_ok = true;
    options.expensive_alu_ok = true;
    return nir_opt_peephole_select(s, &options);
+}
+
+// Preserve the FP16 output. Restrict to the straight-line profile with
+// two sanitized RG exports. Other cases added SS/SY stalls in replay.
+static inline unsigned
+er14_five_exports(nir_shader *s)
+{
+   if (s->info.stage != MESA_SHADER_FRAGMENT || s->info.io_lowered ||
+       s->info.fs.uses_discard || s->info.fs.uses_fbfetch_output ||
+       s->info.writes_memory || s->info.fs.color_is_dual_source)
+      return 0;
+   unsigned samples = 0, rg = 0;
+   nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
+      if (nir_block_get_following_if(block) || nir_block_get_following_loop(block))
+         return 0;
+      nir_foreach_instr(ins, block) {
+         if (ins->type == nir_instr_type_tex && ++samples > 12)
+            return 0;
+         if (ins->type != nir_instr_type_intrinsic)
+            continue;
+         auto *i = nir_instr_as_intrinsic(ins);
+         if (i->intrinsic != nir_intrinsic_store_deref)
+            continue;
+         auto *d = nir_src_as_deref(i->src[0]);
+         if (!nir_deref_mode_is(d, nir_var_shader_out) ||
+             d->deref_type != nir_deref_type_var ||
+             d->var->data.location != FRAG_RESULT_DATA3 ||
+             d->var->data.location_frac || d->var->data.index ||
+             d->var->type != glsl_vec4_type())
+            continue;
+         nir_def *value = i->src[1].ssa;
+         if (value->num_components != 4 || value->bit_size != 32)
+            continue;
+         for (unsigned j = 0; j < 2; ++j)
+            if ((nir_intrinsic_write_mask(i) & (1u << j)) &&
+                er11_sanitized_value(nir_scalar_resolved(value, j)).def)
+               rg |= 1u << j;
+      }
+   }
+   if (samples != 12 || rg != 3)
+      return 0;
+   return er11_saturate_exports<true>(s);
 }
