@@ -4,6 +4,7 @@
 // Run only with trusted fragment modules. No cache is read or sent by CI.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 #include "ir3/ir3_compiler.h"
 #include "ir3/ir3_nir.h"
@@ -65,9 +66,10 @@ static bool resources(nir_builder *b, nir_instr *ins, void *data)
    }
 }
 
-static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel)
+static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth)
 {
-   unsigned n=sel?er11_opt_cutout(fs):0;
+   unsigned n=sel && !depth ? er11_opt_cutout(fs) : 0;
+   if (sel && depth) er11_shadow(fs);
    nir_opt_peephole_select_options po = {};
    po.discard_ok=true;
    nir_opt_peephole_select(fs,&po);
@@ -87,7 +89,7 @@ static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel)
    sizes.modes=nir_var_mem_push_const|nir_var_mem_ubo;
    nir_lower_mem_access_bit_sizes(fs,&sizes);
    ir3_nir_lower_io(fs);
-   er6_prune_fs(fs,24);
+   er6_prune_fs(fs,depth ? 255 : 24);
    nir_opt_move_discards_to_top(fs);
    nir_recompute_io_bases(fs,nir_var_shader_out);
    nir_opt_constant_folding(fs);
@@ -98,7 +100,8 @@ static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel)
    struct ir3_shader_options opt={};
 
    ir3_finalize_nir(c,&opt.nir_options,fs);
-   if (sel) er11_select_cutout(fs);
+   if (sel && depth) er11_shadow(fs);
+   if (sel && !depth) er11_select_cutout(fs);
    nir_validate_shader(fs,"offline");
    auto *shader=ir3_shader_from_nir(c,fs,&opt);
    struct ir3_shader_key key={};
@@ -111,7 +114,7 @@ static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel)
    ir3_shader_destroy(shader);
 }
 
-static void probe(struct ir3_compiler *c, const char *path)
+static void probe(struct ir3_compiler *c, const char *path, bool depth)
 {
    FILE *f = fopen(path, "rb");
    REQUIRE(f && fseek(f,0,SEEK_END)==0);
@@ -149,10 +152,10 @@ static void probe(struct ir3_compiler *c, const char *path)
    nir_lower_is_helper_invocation(s);
    struct ir3_optimize_options opt = {};
    ir3_optimize_loop(c,&opt,s);
-   // Only the export changes are toggled. Link against the original
+   // Only the Turnip NIR changes are toggled. Link against the original
    // ir3_nir.c for a separate comparison to the full ER8 baseline.
    for (unsigned k=0;k<2;++k)
-      measure(c,nir_shader_clone(nullptr,s),k);
+      measure(c,nir_shader_clone(nullptr,s),k,depth);
    ralloc_free(s);
 }
 
@@ -254,7 +257,9 @@ static void check_budget(struct ir3_compiler *c)
          }
          bool repeat=false;
          REQUIRE(!er11_cutout_budget(s,false,repeat));
+         REQUIRE(er11_opaque_budget(s)==(samples>0 && samples<=3));
          s->info.fs.uses_discard=true;
+         REQUIRE(!er11_opaque_budget(s));
          REQUIRE(er11_cutout_budget(s,false,repeat)==
                  (samples>0 && samples<=5 && (samples<=3 || repeated)));
          s->info.writes_memory=true;
@@ -290,8 +295,13 @@ int main(int argc, char **argv)
       if (argc==1) check_budget(c);
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
-      else if (gen)
-         for (int j=1;j<argc;j++) probe(c,argv[j]);
+      else if (gen) {
+         // Select the pipeline format independently of shader outputs.
+         // A shadow pass may still declare unused color exports.
+         const bool depth = !strcmp(argv[1],"--depth");
+         REQUIRE(!depth || argc>2);
+         for (int j=depth?2:1;j<argc;j++) probe(c,argv[j],depth);
+      }
       ir3_compiler_destroy(c);
    }
    glsl_type_singleton_decref();

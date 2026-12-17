@@ -1,0 +1,42 @@
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 9b7dea3..9019fab 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2035,4 +2035,6 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+          const unsigned n = g.rp->color_attachment_count;
+          fs.er6_discard = n == 0 || (n >= 3 && n <= 8);
++         fs.er11_shadow_opt = chip_id == 0x44050a31 && n == 0 &&
++                              g.rp->depth_attachment_format == VK_FORMAT_D16_UNORM;
+          if (n == 0) {
+             fs.er6_drop = 0xff;
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 9cbaec2..8243be1 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -293,4 +293,6 @@ tu_spirv_to_nir(struct tu_device *dev,
+    if (stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
+       er11_opt_cutout(nir);
++   if (stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt)
++      NIR_PASS(_, nir, er11_shadow);
+
+    nir_opt_peephole_select_options peephole_select_options = {
+@@ -3818,4 +3820,6 @@ tu_shader_create(struct tu_device *dev,
+    if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
+       NIR_PASS(_, nir, er11_select_cutout);
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt)
++      NIR_PASS(_, nir, er11_shadow);
+
+    /* This has to happen after finalizing, so that we know the final bitsize
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 405b5ea..7839084 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -153,6 +153,7 @@ struct tu_shader_key {
+    bool er6_discard : 1;
+    bool er11_sat_exports : 1;
++   bool er11_shadow_opt : 1;
+    uint32_t er6_drop : 8;
+-   uint32_t padding : 12;
++   uint32_t padding : 11;
+
+    enum ir3_wavesize_option api_wavesize, real_wavesize;

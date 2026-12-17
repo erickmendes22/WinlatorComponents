@@ -23,7 +23,7 @@ class Window(NamedTuple):
     compute: float
 
 # ER8 / 0.2.14 / 720p. Four complete high-load windows, no compiles.
-# Time of the four labels with observed demotes is excluded from LRZ credit.
+# Exclude all separately modeled G-buffer labels from LRZ credit.
 BASE = (
     Window(55.4,18.82,.774,.494,90,31293.3,1894.3,8.550,5.358,.518,1.163),
     Window(54.2,18.85,.346,.491,85,31838.6,1950.0,8.404,5.147,.542,1.157),
@@ -81,6 +81,26 @@ LABEL_MS = (
     (1.519,1.587,1.398,.472), (1.575,1.496,1.439,.445),
 )
 
+# Each row is one additional, disjoint ER8 pass label per window.
+# First is the opaque G-buffer. The other two are D16 shadow fragments.
+# Sum only displayed segments. Unlisted segments are not extrapolated.
+EXTRA_MS = (
+    (1.579, .497+.448, .475),
+    (1.442, .607, .520),
+    (1.501, .667, .571),
+    (1.661, .645, .521),
+)
+EXTRA_AB = (
+    ((156,140), (49,32), (32,32)),
+    ((206,157), (134,90), (32,32)),
+    ((134,99), (96,57), (32,32)),
+)
+# Debit increased preamble slots as if paid on every invocation.
+# No credit for preamble savings, better register use or smaller binaries.
+PREAMBLE_COST = (0,1,0)
+EXTRA_REDUCTIONS = tuple(work_fraction((inst[0],inst[1]+cost),stalls,waves)
+                         for (inst,stalls,waves),cost in zip(EXTRA_AB,PREAMBLE_COST))
+
 # Count reduced work separately from any CPU or inter-submit benefit.
 # A sensitivity model only. The same exposure applies across all windows.
 def export_work(w):
@@ -95,16 +115,21 @@ def project(w, a):
     staged = w.writes * (1 + a.ssbo_share) * 64 * a.full_direct_share
     cpu = paired + staged / (a.copy_gbps * 1e6)
     idle = min(w.gap, cpu * a.cpu_exposed)
-    lrz = max(0., w.gbuffer - w.demote_labels) * a.lrz_eligible * a.lrz_saved
+    extra = EXTRA_MS[BASE.index(w)]
+    if len(extra) != len(EXTRA_REDUCTIONS) or len(EXTRA_AB) != len(PREAMBLE_COST):
+        raise ValueError('unmatched opaque/shadow workload')
+    opaque = extra[0] * EXTRA_REDUCTIONS[0] * a.export_exposed
+    shadow = sum(t*r for t,r in zip(extra[1:],EXTRA_REDUCTIONS[1:])) * a.export_exposed
+    lrz = max(0., w.gbuffer - w.demote_labels - extra[0]) * a.lrz_eligible * a.lrz_saved
     hdr = w.hdr * a.hdr_eligible * a.hdr_saved
     compute = w.compute * a.compute_saved
     exports = export_work(w) * a.export_exposed
-    active = lrz + hdr + compute + exports
+    active = lrz + hdr + compute + exports + opaque + shadow
     saved = idle + active
     # Display FPS and sampled GPU interval have different clocks. Project
     # them separately. No addition of nested CPU waits to GPU time.
     return dict(cpu_raw=cpu, gap=idle, lrz=lrz, hdr=hdr, compute=compute,
-                exports=exports, gpu_active_saved_ms=active,
+                exports=exports, opaque=opaque, shadow=shadow, gpu_active_saved_ms=active,
                 saved_ms=saved, interval_ms=w.interval-saved,
                 display_ms=1000/w.fps-saved, ordered_ms=w.ordered, submit_us=w.submit)
 

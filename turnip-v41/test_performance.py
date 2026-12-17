@@ -49,7 +49,7 @@ class Projection(unittest.TestCase):
             self.assertLess(mid['saved_ms'],high['saved_ms'])
             for row in (low,mid,high):
                 self.assertLessEqual(row['gap'],min(row['cpu_raw'],w.gap))
-                self.assertAlmostEqual(row['saved_ms'],sum(row[k] for k in ('gap','hdr','compute','lrz','exports')))
+                self.assertAlmostEqual(row['saved_ms'],sum(row[k] for k in ('gap','hdr','compute','lrz','exports','opaque','shadow')))
                 self.assertAlmostEqual(row['display_ms'] + row['saved_ms'],1000/w.fps)
                 self.assertAlmostEqual(row['interval_ms'] + row['saved_ms'],w.interval)
                 self.assertLessEqual(row['lrz'],w.gbuffer-w.demote_labels)
@@ -57,6 +57,19 @@ class Projection(unittest.TestCase):
                 self.assertAlmostEqual(row['gpu_active_saved_ms'],row['saved_ms']-row['gap'])
                 self.assertEqual(row['ordered_ms'],w.ordered)
                 self.assertEqual(row['submit_us'],w.submit)
+
+    def test_shadow_and_opaque(self):
+        from estimate import BASE, EXTRA_MS, EXTRA_REDUCTIONS, SCENARIOS, project
+        self.assertEqual(len(EXTRA_MS),len(BASE))
+        self.assertEqual(len(EXTRA_REDUCTIONS),3)
+        self.assertAlmostEqual(EXTRA_REDUCTIONS[1],1-158/206)
+        a=SCENARIOS['central']
+        for w,(opaque,d1,d2) in zip(BASE,EXTRA_MS):
+            r=project(w,a)
+            self.assertAlmostEqual(r['lrz'],(w.gbuffer-w.demote_labels-opaque)*a.lrz_eligible*a.lrz_saved)
+            self.assertTrue(0 < r['opaque'] <= opaque*a.export_exposed)
+            self.assertTrue(0 < r['shadow'] <= (d1+d2)*a.export_exposed)
+            self.assertLess(w.gbuffer+d1+d2+w.hdr+w.compute+w.gap,w.interval)
 
     def test_ir3_work(self):
         from estimate import BASE, LABEL_MS, REDUCTIONS, work_fraction, export_work
