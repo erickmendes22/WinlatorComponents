@@ -114,6 +114,76 @@ index 82f169f..8911dbc 100644
     unsigned count = check<A6XX>() + check<A7XX>() + check<A8XX>();
     printf("%u descriptor comparisons passed\n", count);
  }
+diff --git a/src/freedreno/ir3/er11_exports.h b/src/freedreno/ir3/er11_exports.h
+new file mode 100644
+index 0000000..9fc11e9
+--- /dev/null
++++ b/src/freedreno/ir3/er11_exports.h
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++/* A guest export can repeat the same EXEC test for multiple MRTs.
++ * A demoted lane cannot become a live output lane again in this block.
++ * Keep the FIRST demote in place and leave all helper calculations alone.
++ * Only rewrite the store's own source, never the value used by derivatives.
++ */
++static inline bool
++er11_simplify_exports(nir_shader *s)
++{
++   if (s->info.stage != MESA_SHADER_FRAGMENT || !s->info.io_lowered ||
++       s->info.outputs_read || s->info.fs.uses_fbfetch_output ||
++       s->info.fs.color_is_dual_source)
++      return false;
++   nir_function_impl *impl = nir_shader_get_entrypoint(s);
++   bool progress = false;
++   nir_foreach_block(block, impl) {
++      nir_def *mask = NULL;
++      nir_foreach_instr_safe(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
++         if (op->intrinsic == nir_intrinsic_demote_if) {
++            if (mask == op->src[0].ssa) {
++               nir_instr_remove(instr);
++               progress = true;
++            } else {
++               mask = op->src[0].ssa;
++            }
++            continue;
++         }
++         if (!mask || op->intrinsic != nir_intrinsic_store_output)
++            continue;
++
++         unsigned loc = nir_intrinsic_io_semantics(op).location;
++         if (loc < FRAG_RESULT_DATA0 || loc >= FRAG_RESULT_DATA0 + 8)
++            continue;
++         nir_def *value = op->src[0].ssa;
++         if (nir_def_instr(value)->type != nir_instr_type_alu)
++            continue;
++         nir_alu_instr *sel = nir_def_as_alu(value);
++         if (sel->op != nir_op_bcsel || !nir_alu_src_is_trivial_ssa(&sel->src[0], 1))
++            continue;
++
++         nir_def *cond = sel->src[0].src.ssa;
++         unsigned live = 2;
++         if (cond != mask) {
++            if (nir_def_instr(mask)->type != nir_instr_type_alu)
++               continue;
++            nir_alu_instr *inv = nir_def_as_alu(mask);
++            if (inv->op != nir_op_inot || inv->src[0].src.ssa != cond ||
++                !nir_alu_src_is_trivial_ssa(&inv->src[0], 1))
++               continue;
++            live = 1;
++         }
++         if (!nir_alu_src_is_trivial_ssa(&sel->src[live], value->num_components))
++            continue;
++         nir_src_rewrite(&op->src[0], sel->src[live].src.ssa);
++         progress = true;
++      }
++   }
++   return nir_progress(progress, impl, nir_metadata_control_flow);
++}
 diff --git a/src/freedreno/ir3/er11_reads.h b/src/freedreno/ir3/er11_reads.h
 new file mode 100644
 index 0000000..f78557e
@@ -148,18 +218,19 @@ index 0000000..f78557e
 +   return a == b && (a & required) == required && !(a & forbidden);
 +}
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index 3cc1114..e9cc1b2 100644
+index 3cc1114..132629e 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,8 @@
  
  #include "ir3_compiler.h"
  #include "ir3_nir.h"
 +#include "er11_reads.h"
++#include "er11_exports.h"
  #include "ir3_ra.h"
  #include "ir3_shader.h"
  
-@@ -170,10 +171,15 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
+@@ -170,10 +172,15 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
                               int64_t hole_size, nir_intrinsic_instr *low,
                               nir_intrinsic_instr *high, void *data)
  {
@@ -177,6 +248,16 @@ index 3cc1114..e9cc1b2 100644
     unsigned byte_size = bit_size / 8;
  
     if (low->intrinsic == nir_intrinsic_load_const_ir3)
+@@ -911,6 +918,9 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+       .fp32_udiv_correction = true,
+    };
+    bool progress = OPT(s, nir_opt_idiv_const, 8);
++   if (compiler->gen == 8 && s->info.stage == MESA_SHADER_FRAGMENT &&
++       s->info.fs.uses_discard)
++      progress |= OPT(s, er11_simplify_exports);
+    progress |= OPT(s, nir_lower_idiv, &idiv_options);
+ 
+    /* Remove unused components from IO loads. */
 diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
 new file mode 100644
 index 0000000..3c85d50
@@ -457,7 +538,7 @@ index 0000000..5e71440
 +   }
 +};
 diff --git a/src/freedreno/vulkan/test_er6_nir.cpp b/src/freedreno/vulkan/test_er6_nir.cpp
-index 441dece..31653c0 100644
+index 441dece..642d53a 100644
 --- a/src/freedreno/vulkan/test_er6_nir.cpp
 +++ b/src/freedreno/vulkan/test_er6_nir.cpp
 @@ -1,3 +1,4 @@
@@ -465,7 +546,7 @@ index 441dece..31653c0 100644
  // SPDX-License-Identifier: MIT
  #include <cstdio>
  #include <cstdlib>
-@@ -87,9 +88,85 @@ static void test(unsigned drop, bool dual, bool fb)
+@@ -87,9 +88,131 @@ static void test(unsigned drop, bool dual, bool fb)
     ralloc_free(s);
  }
  
@@ -544,10 +625,56 @@ index 441dece..31653c0 100644
 +   printf("PASS sparse SSBO: %u cases, %u two-to-one loads, endpoint values checked\n",cases,merged);
 +}
 +
++#include "../ir3/er11_exports.h"
++static void test_exports()
++{
++   static const nir_shader_compiler_options opts = {};
++   for (unsigned flags=0;flags<128;flags++) {
++      nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,&opts,"ER11 exports");
++      auto *s=b.shader;
++      s->info.io_lowered = true;
++      nir_def *a = nir_channel(&b,nir_load_frag_coord(&b),0);
++      nir_def *bval = nir_channel(&b,nir_load_frag_coord(&b),1);
++      nir_def *pred = nir_flt(&b,a,bval);
++      nir_def *other = nir_flt(&b,bval,a);
++      nir_def *mask = flags&1 ? nir_inot(&b,pred) : pred;
++      nir_def *selected = nir_bcsel(&b,flags&2 ? other : pred,a,bval);
++      nir_demote_if(&b,mask);
++      auto *out = nir_store_output(&b,selected,nir_imm_int(&b,0));
++      nir_io_semantics sem = {};
++      sem.location = flags&4 ? FRAG_RESULT_DEPTH : FRAG_RESULT_DATA0;
++      sem.num_slots = 1;
++      nir_intrinsic_set_io_semantics(out,sem);
++      nir_intrinsic_set_src_type(out,nir_type_float32);
++      nir_intrinsic_set_write_mask(out,1);
++      nir_intrinsic_set_base(out,0);
++      auto *use = nir_fadd(&b,selected,a);
++      nir_demote_if(&b,flags&8 ? other : mask);
++      s->num_outputs=1;
++      nir_shader_gather_info(s,nir_shader_get_entrypoint(s));
++      nir_validate_shader(s,"original exports");
++      s->info.fs.uses_fbfetch_output=flags&16;
++      s->info.fs.color_is_dual_source=flags&32;
++      s->info.outputs_read=flags&64;
++      const bool allowed = !(flags&112);
++      const bool fold = allowed && !(flags&6);
++      const bool remove = allowed && !(flags&8);
++      CHECK(er11_simplify_exports(s) == (fold||remove));
++      CHECK(count_op(s,nir_intrinsic_demote_if) == (remove ? 1u : 2u));
++      CHECK(out->src[0].ssa == (fold ? (flags&1 ? a : bval) : selected));
++      CHECK(nir_def_as_alu(use)->src[0].src.ssa == selected);
++      CHECK(!er11_simplify_exports(s));
++      nir_validate_shader(s,"optimized exports");
++      ralloc_free(s);
++   }
++   puts("PASS 128 export masks, independent conditions, helper users and protected stores");
++}
++
  int main()
  {
     glsl_type_singleton_init_or_ref();
 +   test_reads();
++   test_exports();
     for (unsigned i=0; i<256; ++i) {
        test(i,false,false);
        test(i,true,false);
