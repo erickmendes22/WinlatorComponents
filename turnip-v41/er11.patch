@@ -251,8 +251,54 @@ index 0000000..fbddd33
 +   }
 +   return paired && cursor * 4 == bytes;
 +}
+diff --git a/src/freedreno/vulkan/er11_lrz.h b/src/freedreno/vulkan/er11_lrz.h
+new file mode 100644
+index 0000000..778a928
+--- /dev/null
++++ b/src/freedreno/vulkan/er11_lrz.h
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "er7_mrt.h"
++
++// Never extend the full-write proof to missing exports or late depth.
++template <class FS>
++static inline bool
++er11_opaque_exports(const FS *fs, unsigned first, unsigned invalid)
++{
++   if (!fs || fs->outputs_count != 3 || fs->dual_src_blend || fs->has_kill ||
++       fs->no_earlyz || fs->writes_smask || fs->writes_pos || fs->writes_stencilref)
++      return false;
++   unsigned mask = 0;
++   for (unsigned i = 0; i < 3; ++i) {
++      unsigned slot = unsigned(fs->outputs[i].slot) - first;
++      if (slot >= 3 || fs->outputs[i].regid >= invalid)
++         return false;
++      mask |= 1u << slot;
++   }
++   return mask == 7;
++}
++
++// Dynamic rendering may differ from the static description. Validate the
++// actual subpass every time the program or the render targets change.
++template <class RP, class Subpass>
++static inline bool
++er11_live_three_rt(const RP &rp, const Subpass *sp)
++{
++   return sp && sp->samples == VK_SAMPLE_COUNT_1_BIT && !sp->input_count &&
++      !sp->resolve_count && !sp->unresolve_count && !sp->resolve_depth_stencil &&
++      !sp->feedback_loop_color && !sp->feedback_loop_ds &&
++      !sp->raster_order_attachment_access && !sp->multiview_mask &&
++      !rp.custom_resolve && rp.color_attachment_count == 5 &&
++      rp.depth_attachment_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&
++      rp.color_attachment_formats[0] == VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
++      rp.color_attachment_formats[1] == VK_FORMAT_R8G8B8A8_UNORM &&
++      rp.color_attachment_formats[2] == VK_FORMAT_R8G8B8A8_SRGB &&
++      rp.color_attachment_formats[3] == VK_FORMAT_UNDEFINED &&
++      rp.color_attachment_formats[4] == VK_FORMAT_UNDEFINED;
++}
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index 5f0d4ec..bc38fa6 100644
+index 5f0d4ec..9a10c9d 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -4821,7 +4821,14 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
@@ -299,13 +345,14 @@ index 5f0d4ec..bc38fa6 100644
        unsigned bindless_pkt_size = descriptors_state->max_sets_bound ?
           1 + 2 * descriptors_state->max_sets_bound :
           0;
-@@ -5718,6 +5746,30 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
+@@ -5718,6 +5746,32 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
     if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
        if (CHIP == A8XX) {
           static thread_local uint64_t buffers, plans, fast_binds, loads;
 +         static thread_local uint64_t sets, shared, inlined, reused;
 +         static thread_local uint64_t vb_calls, vb_packets, vb_words, vb_full_words;
-+         static thread_local uint64_t vs_trim, vs_reuse;
++         static thread_local uint64_t vs_trim, vs_reuse, static_matches;
++         static_matches += cmd_buffer->state.er11_static_matches;
 +         vs_trim += cmd_buffer->state.er11_vs_trim;
 +         vs_reuse += cmd_buffer->state.er11_vs_reuse;
 +         vb_calls += cmd_buffer->state.er11_vb_binds;
@@ -315,8 +362,9 @@ index 5f0d4ec..bc38fa6 100644
 +         if ((buffers & 1023) == 0)
 +            fprintf(stderr, "ER11 VFD binds=%" PRIu64 " packets=%" PRIu64
 +                    " words=%" PRIu64 " dense-words=%" PRIu64
-+                    " vs-trim-bytes=%" PRIu64 " vs-reuse=%" PRIu64 "\n",
-+                    vb_calls, vb_packets, vb_words, vb_full_words, vs_trim, vs_reuse);
++                    " vs-trim-bytes=%" PRIu64 " vs-reuse=%" PRIu64
++                    " static-mrt-matches=%" PRIu64 "\n",
++                    vb_calls, vb_packets, vb_words, vb_full_words, vs_trim, vs_reuse, static_matches);
 +         if (!buffers)
 +            fprintf(stderr, "ER11 source=ER11_SOURCE_ID\n");
 +         sets += cmd_buffer->state.er11_sets;
@@ -330,7 +378,7 @@ index 5f0d4ec..bc38fa6 100644
           plans += cmd_buffer->state.er8_plans;
           fast_binds += cmd_buffer->state.er8_binds;
           loads += cmd_buffer->state.er8_load_skips;
-@@ -8047,7 +8099,7 @@ tu6_user_consts_size(const struct tu_const_state *const_state,
+@@ -8047,7 +8101,7 @@ tu6_user_consts_size(const struct tu_const_state *const_state,
        assert(num_units > 0);
     }
  
@@ -339,7 +387,7 @@ index 5f0d4ec..bc38fa6 100644
        dwords += 6 + (2 * const_state->num_inline_ubos + 4);
     } else {
        dwords += 8 * const_state->num_inline_ubos;
-@@ -8397,6 +8449,23 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
+@@ -8397,6 +8451,23 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
        compute ? &cmd->state.shaders[MESA_SHADER_COMPUTE]->const_state.push_consts :
        &cmd->state.program->shared_consts;
  
@@ -363,7 +411,7 @@ index 5f0d4ec..bc38fa6 100644
     dwords = tu6_const_size(cmd, shared_consts, compute);
  
     if (dwords == 0)
-@@ -8938,6 +9007,44 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
+@@ -8938,6 +9009,44 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
     }
  }
  
@@ -408,7 +456,7 @@ index 5f0d4ec..bc38fa6 100644
  template <chip CHIP>
  static VkResult
  tu6_draw_common(struct tu_cmd_buffer *cmd,
-@@ -8957,6 +9064,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+@@ -8957,6 +9066,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
        const_cast<char *>(program->stage_blake3[MESA_SHADER_GEOMETRY]),
        const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]));
  
@@ -423,7 +471,7 @@ index 5f0d4ec..bc38fa6 100644
     /* Emit state first, because it's needed for bandwidth calculations */
     uint32_t dynamic_draw_state_dirty = 0;
     if (!BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty) ||
-@@ -9380,9 +9495,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
+@@ -9380,9 +9497,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
  static bool
  tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
                                const struct ir3_driver_params_vs *params,
@@ -444,7 +492,7 @@ index 5f0d4ec..bc38fa6 100644
     struct tu_cs_memory mem;
     VkResult result = tu_cs_alloc(&cmd->sub_cs, num_vec4, 4, &mem);
     if (result != VK_SUCCESS) {
-@@ -9390,7 +9515,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
+@@ -9390,7 +9517,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
        return false;
     }
  
@@ -457,7 +505,7 @@ index 5f0d4ec..bc38fa6 100644
     *iova = mem.iova;
     return true;
  }
-@@ -9468,7 +9597,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+@@ -9468,7 +9599,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
        }
  
        if (need_ubo || need_consts) {
@@ -469,7 +517,7 @@ index 5f0d4ec..bc38fa6 100644
              return;
           }
        }
-@@ -10291,15 +10423,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10291,15 +10425,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
  
           assert(num_consts <= dword_sizeof(driver_params));
  
@@ -501,7 +549,7 @@ index 5f0d4ec..bc38fa6 100644
        } else if (direct_indirect_load) {
           iova = info->indirect;
        } else {
-@@ -10512,8 +10652,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -10512,8 +10654,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
      */
     tu_emit_cache_flush<CHIP>(cmd);
  
@@ -523,7 +571,7 @@ index 5f0d4ec..bc38fa6 100644
     tu_emit_compute_driver_params<CHIP>(cmd, cs, shader, info);
  
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
-index 5e9c9c2..781b491 100644
+index 5e9c9c2..8f90823 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.h
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.h
 @@ -11,6 +11,7 @@
@@ -548,7 +596,7 @@ index 5e9c9c2..781b491 100644
     tu_a7xx_bind_key a7xx_bind;
     tu_a7xx_r5_stats a7xx_stats;
 +   er11_params er11_last, er11_vs_last;
-+   uint32_t er11_vs_trim, er11_vs_reuse;
++   uint32_t er11_vs_trim, er11_vs_reuse, er11_static_matches;
 +   uint32_t er11_sets, er11_simple, er11_inline, er11_reused;
     bool er8_load_disabled;
     uint32_t er8_plans, er8_binds, er8_load_skips;
@@ -605,9 +653,18 @@ index 0d6317d..f4e89ce 100644
        er8_plan(templ->er8_runs, templ->entry, templ->entry_count) : 0;
  
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
-index a0b8021..e7c3ece 100644
+index a0b8021..e138ad2 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
 +++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -8,7 +8,7 @@
+  */
+ 
+ #include "tu_pipeline.h"
+-#include "er7_mrt.h"
++#include "er11_lrz.h"
+ 
+ #include "nir/nir.h"
+ #include "nir/nir_builder.h"
 @@ -2467,6 +2467,15 @@ tu_emit_program_state(struct tu_cs *sub_cs,
           prog->uses_ray_intersection = true;
     }
@@ -624,15 +681,67 @@ index a0b8021..e7c3ece 100644
     unsigned dynamic_descriptor_offset = 0;
     for (unsigned i = 0; i < MAX_SETS; i++) {
        prog->dynamic_descriptor_offsets[i] = dynamic_descriptor_offset;
+@@ -4160,6 +4169,28 @@ tu_pipeline_builder_emit_state(struct tu_pipeline_builder *builder,
+    if (EMIT_STATE(blend_lrz, attachments_valid))
+       tu_emit_blend_lrz(&pipeline->lrz_blend, cb,
+                         builder->graphics_state.rp);
++   // The ER8 dynamic path counts real attachments. Its static path counts
++   // trailing undefined slots as partial writes. Only specialize monolithic
++   // pipelines with every relevant bit of state known and three live exports.
++   pipeline->program.er11_static_mrt = false;
++   if (CHIP == A8XX && pipeline->type == TU_PIPELINE_GRAPHICS &&
++       !builder->num_libraries && !builder->rasterizer_discard &&
++       !builder->fragment_density_map && attachments_valid &&
++       pipeline->lrz_blend.valid &&
++       pipeline->lrz_blend.lrz_blend_status == TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE &&
++       (pipeline->set_state_mask & (1u << TU_DYNAMIC_STATE_BLEND)) &&
++       cb && cb->attachment_count == 5) {
++      const auto &g = builder->graphics_state;
++      const auto *fs = pipeline->shaders[MESA_SHADER_FRAGMENT];
++      pipeline->program.er11_static_mrt =
++         g.ms && !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_RASTERIZATION_SAMPLES) &&
++         g.ms->rasterization_samples == VK_SAMPLE_COUNT_1_BIT &&
++         (g.ms->sample_mask & 1) &&
++         er7_three_rt(cb, g.cal, g.rp, g.ms->alpha_to_coverage_enable,
++                      g.ms->alpha_to_one_enable) && er7_full_rgbas(cb) &&
++         fs && er11_opaque_exports(fs->variant, FRAG_RESULT_DATA0, regid(63, 0)) &&
++         tu6_calc_blend_lrz(cb, g.rp, true) == TU_LRZ_BLEND_SAFE_FOR_LRZ;
++   }
+    if (EMIT_STATE(bandwidth, attachments_valid))
+       tu_calc_bandwidth(&pipeline->bandwidth, cb,
+                         builder->graphics_state.rp);
+@@ -4414,6 +4445,21 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+                    cmd->vk.dynamic_graphics_state.ms.alpha_to_coverage_enable,
+                    cmd->vk.dynamic_graphics_state.ms.alpha_to_one_enable,
+                    cmd->vk.dynamic_graphics_state.ms.sample_mask);
++   if (CHIP == A8XX && cmd->state.pipeline_blend_lrz && cmd->state.program &&
++       cmd->state.program->er11_static_mrt &&
++       (cmd->state.dirty & (TU_CMD_DIRTY_PROGRAM | TU_CMD_DIRTY_SUBPASS |
++                            TU_CMD_DIRTY_FEEDBACK_LOOPS))) {
++      bool complete = !cmd->state.pipeline_feedback_loops &&
++                      !cmd->state.pipeline_disable_gmem &&
++                      er11_live_three_rt(cmd->state.vk_rp, cmd->state.subpass);
++      auto status = complete ? TU_LRZ_BLEND_SAFE_FOR_LRZ :
++                               TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
++      cmd->state.er11_static_matches += complete;
++      if (cmd->state.lrz_blend_status != status) {
++         cmd->state.lrz_blend_status = status;
++         cmd->state.dirty |= TU_CMD_DIRTY_LRZ;
++      }
++   }
+    if (!cmd->state.pipeline_blend_lrz &&
+        (EMIT_STATE(blend_lrz) || (cmd->state.dirty & TU_CMD_DIRTY_SUBPASS) ||
+         (CHIP == A8XX && (EMIT_STATE(blend) || (cmd->state.dirty & TU_CMD_DIRTY_FS) ||
 diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
-index df923be..ce8b090 100644
+index df923be..8550faf 100644
 --- a/src/freedreno/vulkan/tu_pipeline.h
 +++ b/src/freedreno/vulkan/tu_pipeline.h
-@@ -118,6 +118,7 @@ struct tu_program_state
+@@ -118,6 +118,8 @@ struct tu_program_state
         * consts, so the consts have to be re-emitted when sets change.
         */
        bool uses_bindless_base_addrs;
 +      bool er11_shared_only;
++      bool er11_static_mrt;
  
        /* With FDM, we control the fragment area by overriding the viewport and
         * scsissor. In order to have different areas for different views, we

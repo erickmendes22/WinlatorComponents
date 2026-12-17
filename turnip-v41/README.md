@@ -27,6 +27,12 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   Partial pushes and layout transitions retain the ER8 restoration path.
   CPU tests compare each entire pair with both original FDL encodings.
 
+* A8xx static blend state now checks for the exact 3+2 G-buffer already
+  handled by the ER8 dynamic path. Both the pipeline and actual subpass
+  must match. Incomplete color writes, late depth, feedback and resolves
+  retain the conservative classification. Existing LRZ safety checks remain.
+  The static-mrt-matches counter counts eligibility, not GPU time saved.
+
 ## Performance checks
 
 On ordinary pushes, --host-tests runs the CPU tests and checks the three
