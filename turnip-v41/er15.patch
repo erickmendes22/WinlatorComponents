@@ -1,0 +1,145 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -25,6 +25,7 @@
+ #include "tu_buffer.h"
+ #include "tu_clear_blit.h"
+ #include "tu_cs.h"
++#include "er15.h"
+ #include "tu_event.h"
+ #include "tu_image.h"
+ #include "tu_knl.h"
+@@ -4940,6 +4941,15 @@
+    tu_emit_bindless_invalidate<CHIP>(cs, !compute, compute);
+ }
+
++template <unsigned Align>
++static inline VkResult
++er15_alloc(tu_cs *cs, uint32_t count, tu_cs_memory *mem)
++{
++   if (er15_try_alloc<Align>(cs, count, mem))
++      return VK_SUCCESS;
++   return tu_cs_alloc(cs, count, Align, mem);
++}
++
+ template <chip CHIP>
+ static void
+ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+@@ -4953,7 +4963,7 @@
+       if (CHIP == A8XX && descriptors_state->max_sets_bound == 1 &&
+           !descriptors_state->max_dynamic_offset_size) {
+          tu_cs_memory mem;
+-         VkResult result = tu_cs_alloc(&cmd->sub_cs, 5, 1, &mem);
++         VkResult result = er15_alloc<1>(&cmd->sub_cs, 5, &mem);
+          if (result != VK_SUCCESS) {
+             vk_command_buffer_set_error(&cmd->vk, result);
+             return;
+@@ -5443,9 +5453,10 @@
+       &tu_get_descriptors_state(cmd, templ->bind_point)->push_set;
+
+    struct tu_cs_memory set_mem;
+-   VkResult result = tu_cs_alloc(&cmd->sub_cs,
+-                                 DIV_ROUND_UP(layout->size, FDL6_TEX_CONST_DWORDS * 4),
+-                                 FDL6_TEX_CONST_DWORDS, &set_mem);
++   const uint32_t blocks = DIV_ROUND_UP(layout->size, FDL6_TEX_CONST_DWORDS * 4);
++   VkResult result = CHIP == A8XX ?
++      er15_alloc<FDL6_TEX_CONST_DWORDS>(&cmd->sub_cs, blocks, &set_mem) :
++      tu_cs_alloc(&cmd->sub_cs, blocks, FDL6_TEX_CONST_DWORDS, &set_mem);
+    if (result != VK_SUCCESS) {
+       vk_command_buffer_set_error(&cmd->vk, result);
+       return;
+@@ -8457,7 +8468,7 @@
+        shared_consts->dwords && shared_consts->dwords < 127) {
+       const unsigned n = shared_consts->dwords;
+       tu_cs_memory mem;
+-      VkResult result = tu_cs_alloc(&cmd->sub_cs, n + 1, 1, &mem);
++      VkResult result = er15_alloc<1>(&cmd->sub_cs, n + 1, &mem);
+       if (result != VK_SUCCESS) {
+          vk_command_buffer_set_error(&cmd->vk, result);
+          return {};
+@@ -9029,7 +9040,7 @@
+    if (active) {
+       const unsigned words = 4 * util_bitcount(active);
+       tu_cs_memory mem;
+-      VkResult result = tu_cs_alloc(&cmd->sub_cs, words, 1, &mem);
++      VkResult result = er15_alloc<1>(&cmd->sub_cs, words, &mem);
+       if (result != VK_SUCCESS) {
+          vk_command_buffer_set_error(&cmd->vk, result);
+          return result;
+--- a/src/freedreno/vulkan/tu_queue.h
++++ b/src/freedreno/vulkan/tu_queue.h
+@@ -31,6 +31,7 @@
+       uint32_t invalid;
+    } kgsl_contexts[4];
+    uint32_t kgsl_context_index;
++   uint32_t er15_retired;
+    uint32_t priority;
+
+    uint32_t sparse_queue_id;
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -29,6 +29,7 @@
+ #include "tu_dynamic_rendering.h"
+ #include "tu_knl.h"
+ #include "tu_queue.h"
++#include "er15_poll.h"
+ #include "tu_rmv.h"
+
+ /* ION_HEAP(ION_SYSTEM_HEAP_ID) */
+@@ -74,6 +75,7 @@
+
+    queue->kgsl_contexts[0] = {queue->msm_queue_id, 0};
+    queue->kgsl_context_index = 0;
++   queue->er15_retired = dev->physical_device->info->chip == 8 ? 0u : UINT32_MAX;
+    return 0;
+ }
+
+@@ -155,6 +157,7 @@
+    if (kgsl_context_create(queue->device, &new_id))
+       return false;
+
++   er15_disable(&queue->er15_retired);
+    queue->kgsl_contexts[next] = {new_id, 0};
+    p_atomic_set(&queue->kgsl_context_index, next);
+    p_atomic_set(&queue->fence, -1);
+@@ -1112,9 +1115,14 @@
+ }
+
+ static VkResult
+-kgsl_poll_timestamp(struct tu_queue *queue, uint32_t context_id, uint32_t timestamp)
++kgsl_poll_timestamp(struct tu_queue *queue, uint32_t context_id, uint32_t timestamp, bool poll_only)
+ {
+    struct tu_device *device = queue->device;
++   const bool eligible = poll_only && device->physical_device->info->chip == 8 &&
++                         queue->kgsl_contexts[0].id == context_id;
++   if (eligible && er15_proven(&queue->er15_retired, timestamp))
++      return VK_SUCCESS;
++   const int submitted = eligible ? p_atomic_read(&queue->fence) : -1;
+    uint32_t retired;
+    if (kgsl_read_timestamp(device, context_id, KGSL_TIMESTAMP_RETIRED, &retired)) {
+       const int error = errno;
+@@ -1125,6 +1133,8 @@
+                        context_id, timestamp, error, strerror(error));
+    }
+
++   if (eligible && retired > timestamp)
++      er15_confirm(&queue->er15_retired, submitted, retired);
+    return timestamp_cmp(retired, timestamp) ? VK_SUCCESS : VK_TIMEOUT;
+ }
+
+@@ -1150,7 +1160,7 @@
+       if (timeout_ms == 0) {
+          if (saw_fault_notification)
+             return VK_TIMEOUT;
+-         return kgsl_poll_timestamp(queue, context_id, timestamp);
++         return kgsl_poll_timestamp(queue, context_id, timestamp, abs_timeout_ns == 0);
+       }
+
+       wait.timeout = timeout_ms;
+@@ -2101,6 +2111,7 @@
+
+    kgsl_syncobj_destroy(&wait_sync);
+
++   er15_submitted(&queue->er15_retired, p_atomic_read(&queue->fence), timestamp);
+    p_atomic_set(&queue->fence, timestamp);
+
+    for (uint32_t i = 0; i < signal_count; i++) {

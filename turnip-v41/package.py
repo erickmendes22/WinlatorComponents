@@ -17,11 +17,11 @@ assert struct.unpack_from('<HH',binary,16) == (3,183)
 assert meta["driverVersion"] == "Vulkan 1.4.370", meta
 assert "da3f9ea9b11fc3cf1967a4893a6a78d284652d52" in meta["description"], meta
 assert b"libc.so.6\x00" not in binary
-assert b"ER12 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
+assert b"ER15 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
 assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER10 KGSL", b"ER10 FS", b"ER10 extra"))
-meta["packageVersion"] = "ER12"
-meta["name"] = "Turnip V41 Elden Ring ER12"
-meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER12 for A8xx: Deferred batch cleanup. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
+meta["packageVersion"] = "ER15"
+meta["name"] = "Turnip V41 Elden Ring ER15"
+meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER15 for A8xx: Command allocation and confirmed KGSL polls. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
 target = out / "Turnip_V41_Elden_Ring_ER11.zip"
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
