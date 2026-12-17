@@ -158,6 +158,7 @@ static void compile_stage(ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth
    struct ir3_shader_options opt={};
 
    ir3_finalize_nir(c,&opt.nir_options,fs);
+   if (sel && fs->info.stage==MESA_SHADER_VERTEX) er11_vertex_select(fs);
    if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && depth) er11_shadow(fs);
    if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && !depth) {
       er11_select_cutout(fs);

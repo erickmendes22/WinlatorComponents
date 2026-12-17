@@ -321,3 +321,41 @@ er11_split_tail(nir_shader *s, unsigned *scheduled_samples)
    *scheduled_samples = samples;
    return true;
 }
+
+// Skinned vertex shaders can have several short dependent branches.
+// Avoid flattening load-heavy code where extra live ranges cost waves.
+// Never relax the compiler's bounds, access or speculation rules.
+static inline bool
+er11_vertex_select(nir_shader *s)
+{
+   if (s->info.stage != MESA_SHADER_VERTEX || !s->info.io_lowered ||
+       s->info.writes_memory || s->info.has_transform_feedback_varyings)
+      return false;
+   unsigned branches = 0, loads = 0;
+   nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
+      if (nir_block_get_following_loop(block))
+         return false;
+      if (nir_block_get_following_if(block))
+         ++branches;
+      nir_foreach_instr(ins, block) {
+         if (ins->type == nir_instr_type_tex)
+            return false;
+         if (ins->type != nir_instr_type_intrinsic)
+            continue;
+         auto *intr = nir_instr_as_intrinsic(ins);
+         if (intr->intrinsic == nir_intrinsic_load_ssbo) {
+            if (!(nir_intrinsic_access(intr) & ACCESS_NON_WRITEABLE) ||
+                (nir_intrinsic_access(intr) & (ACCESS_COHERENT | ACCESS_VOLATILE)))
+               return false;
+            ++loads;
+         }
+      }
+   }
+   if (branches < 4 || !loads || loads > 7 * branches)
+      return false;
+   nir_opt_peephole_select_options options = {};
+   options.limit = 32;
+   options.indirect_load_ok = true;
+   options.expensive_alu_ok = true;
+   return nir_opt_peephole_select(s, &options);
+}

@@ -1,0 +1,51 @@
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 9019fab..538b228 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2035,8 +2035,14 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+          const unsigned n = g.rp->color_attachment_count;
+          fs.er6_discard = n == 0 || (n >= 3 && n <= 8);
+          fs.er11_shadow_opt = chip_id == 0x44050a31 && n == 0 &&
+                               g.rp->depth_attachment_format == VK_FORMAT_D16_UNORM;
++         keys[MESA_SHADER_VERTEX].er11_vertex_opt =
++            (fs.er11_sat_exports || fs.er11_shadow_opt) &&
++            stage_infos[MESA_SHADER_VERTEX] &&
++            !stage_infos[MESA_SHADER_TESS_CTRL] &&
++            !stage_infos[MESA_SHADER_TESS_EVAL] &&
++            !stage_infos[MESA_SHADER_GEOMETRY];
+          if (n == 0) {
+             fs.er6_drop = 0xff;
+          } else if (n <= 8 && g.cal &&
+                     !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP) &&
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index e9b2968..4080a5d 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3816,8 +3816,10 @@ tu_shader_create(struct tu_device *dev,
+    struct ir3_shader_nir_options nir_options;
+    init_ir3_nir_options(&nir_options, key);
+
+    ir3_finalize_nir(dev->compiler, &nir_options, nir);
++   if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt)
++      NIR_PASS(_, nir, er11_vertex_select);
+    unsigned cutout_samples = 0;
+    if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports) {
+       NIR_PASS(_, nir, er11_select_cutout);
+       NIR_PASS(_, nir, er11_split_tail, &cutout_samples);
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 7839084..ad31db1 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -152,10 +152,11 @@ struct tu_shader_key {
+    bool er6_single : 1;
+    bool er6_discard : 1;
+    bool er11_sat_exports : 1;
+    bool er11_shadow_opt : 1;
++   bool er11_vertex_opt : 1;
+    uint32_t er6_drop : 8;
+-   uint32_t padding : 11;
++   uint32_t padding : 10;
+
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+
+    /* Shader version to force recompilation when TU_BUILD_ID_OVERRIDE is used. */

@@ -1,7 +1,7 @@
 # Turnip V41 Elden Ring ER11
 
 Reconstructed from ER8 build 23 (0bc216af9ac2846bd6b539c310a0cfee1edee306).
-The recipe verifies the ER8 inputs before applying the ER11, release and export patches.
+The recipe verifies the ER8 inputs before applying the ER11 patches.
 ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 
 * A8xx directly packs the five graphics set-zero dwords including invalidation.
@@ -9,7 +9,7 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 * Direct dispatches with no embedded descriptor data emit constants in the
   main command stream. Identical CS driver parameters within one recording
   share an immutable upload. Every load packet and barrier is retained.
-* The alternate IR3 schedule was rejected in all 44 synthetic trials in
+* The first alternate IR3 schedule was rejected in all 44 synthetic trials in
   run 50004524148. The driver compiles each variant once.
 * A840 (0x44050a31) has an optional FP32 export pass for the single-sample,
   unblended, normalized 3+2 G-buffer. After scalarization it folds NaN-to-zero
@@ -20,6 +20,19 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   issue-plus-stall cost rose in five secondary cases.
 * Fixed-offset SSBO reads retain ER8 vectorization. Combining separated
   constant loads competed with contiguous vec4 runs and could add a load.
+  Vertex SSBO loads also keep the original grouping. The linked comparison
+  caught longer schedules or more estimated stalls in 16 permutations.
+* Single-sample A840 D16 shadow cutouts use value numbering on both sides
+  of resource lowering. Compact G-buffer cutouts move the final demote
+  to merge edges when only PHIs and a boolean negation intervene.
+  Their scheduler may expose one additional live scalar to fill idle slots.
+  Straight-line opaque G-buffer shaders with at most three samples and
+  four buffer bindings can use the normalized export fold.
+* The vertex pass is restricted to the A840 layouts above, with no
+  tessellation, geometry, texture operations, loops or transform feedback.
+  Select conversion keeps the existing compiler checks on speculative reads.
+* Autotune stores the first CPU record separately and subsequent records
+  in pages of eight. Pointers remain stable during growth.
 * On final destruction of an autotune batch, up to 16 entries share one
   allocator lock. GPU completion, reusable command buffers and timing queries
   retain the same lifetime. History and heap cleanup stay outside this lock.
@@ -55,24 +68,36 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 
 ## Offline checks
 
-The Linux host artifact contains er11_ir3, a local test executable. Running
-it without arguments checks generated NIR and compiles synthetic cases for
-A830 and A840. Passing trusted fragment SPIR-V files as arguments compares
-the two export paths for A840 with identical resource lowering. This fixture
-assumes set zero, individual read-only SSBOs and separate textures/samplers.
-It does not execute the game or recreate the entire Vulkan pipeline. Keep
-input files local. The static host archive supports relinking the same
-fixture with ER8 ir3_nir.c to isolate vectorization changes.
+The Linux artifact includes er11_ir3. With no arguments it checks generated
+NIR and compiles synthetic cases for A830 and A840. For trusted local files
+the A840 probe supports these calls.
 
-The local A840 comparison against the ER8 compiler covered 205 matching
-fragment permutations. Sixteen reduced IR3 instruction slots and the
-remaining 189 had identical counts. Across the four timed labels the sum
-fell from 1194 to 1050 slots and the soft delay estimate from 407 to 327.
-These totals weight each shader once. The projection instead uses the four
-separate label times in each reference window. It credits the smaller of
-the fractional slot reduction and the reduction including modeled delays.
-The central scenario assumes half of label time responds proportionally.
-The zero and full exposure scenarios show sensitivity to that assumption.
+```sh
+./er11_ir3 color.frag.spv
+./er11_ir3 --depth shadow.frag.spv
+./er11_ir3 --pairs draw.vert.spv draw.frag.spv
+./er11_ir3 --depth --pairs shadow.vert.spv shadow.frag.spv
+```
+
+The paired mode links the two stages through nir_opt_varyings_bulk.
+The fixture assumes set zero, individual read-only SSBOs and separate
+textures and samplers. It uses a synthetic resource layout. Keep all
+game inputs local. To include vectorization differences, relink the
+fixture with the ER8 ir3_nir.c and compare its sel=0 with the new sel=1.
+
+The local comparison includes 205 G-buffer and 47 depth fragment modules.
+A separate run covers 252 linked G-buffer pairs and 50 linked D16 pairs.
+88 of the 302 pairs use fewer instruction slots in at least one stage.
+Across pairs the VS slot sum fell from 78674 to 78142 and the FS sum from
+98109 to 96107. These counts weight each permutation once. They are static
+compiler statistics and include both sides of conditional branches.
+
+The forecast weights seven linked fragment labels by their per-window
+ER8 durations. It uses the smaller of the fractional instruction reduction
+and the reduction including soft delays. The central scenario assumes
+half of each label's time responds proportionally. The same time is
+excluded from LRZ savings. Vertex savings and CPU record allocation have
+no additional time credit because the profile lacks separate durations.
 
 ## Before packaging
 
