@@ -848,7 +848,7 @@ index 15a1901..f423d67 100644
        std::unordered_map<uint64_t, uint32_t> all_renderpasses;
  
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index 5f0d4ec..85a0e77 100644
+index 5f0d4ec..ae3b990 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -4821,7 +4821,14 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
@@ -1129,6 +1129,76 @@ index 5f0d4ec..85a0e77 100644
 +   }
  
     tu_emit_compute_driver_params<CHIP>(cmd, cs, shader, info);
+ 
+@@ -11623,12 +11776,69 @@ tu_barrier(struct tu_cmd_buffer *cmd,
+    }
+ }
+ 
++// The recorder emits individual execution-only WARs and single attachment
++// STORE dependencies. Specialize translation only, with the same TU flush
++// functions, stages and cache masks as tu_barrier outside rendering.
++static inline bool
++er11_simple_dependency(struct tu_device *dev, struct tu_cache_state *cache,
++                       const VkDependencyInfo *info, bool gmem)
++{
++   if (info->memoryBarrierCount != 1 || info->bufferMemoryBarrierCount ||
++       info->imageMemoryBarrierCount || info->pNext ||
++       dev->physical_device->info->props.ubwc_coherency_quirk)
++      return false;
++   const auto &b = info->pMemoryBarriers[0];
++   if (b.pNext)
++      return false;
++
++   constexpr auto war = VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
++                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++                        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
++   if (!info->dependencyFlags && !b.srcAccessMask && !b.dstAccessMask &&
++       b.dstStageMask == war &&
++       (b.srcStageMask & (war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
++                          VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
++                          VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
++                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {
++      tu_flush_for_stage<A8XX>(dev, cache, TU_STAGE_BR, TU_STAGE_BV, false);
++      return true;
++   }
++
++   if (info->dependencyFlags != VK_DEPENDENCY_BY_REGION_BIT ||
++       b.dstStageMask != b.srcStageMask)
++      return false;
++   constexpr auto color = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
++   constexpr auto depth = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
++                          VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
++   constexpr auto cw = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
++   constexpr auto zw = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
++   const bool c = b.srcStageMask == color && b.srcAccessMask == cw &&
++                  b.dstAccessMask == (cw | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT);
++   const bool z = b.srcStageMask == depth && b.srcAccessMask == zw &&
++                  b.dstAccessMask == (zw | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
++   if (!c && !z)
++      return false;
++
++   const auto write = gmem ? TU_ACCESS_SYSMEM_WRITE :
++      c ? TU_ACCESS_CCU_COLOR_INCOHERENT_WRITE : TU_ACCESS_CCU_DEPTH_INCOHERENT_WRITE;
++   const auto read = gmem ? TU_ACCESS_SYSMEM_READ :
++      c ? TU_ACCESS_CCU_COLOR_INCOHERENT_READ : TU_ACCESS_CCU_DEPTH_INCOHERENT_READ;
++   tu_flush_for_access<A8XX>(dev, cache, write, tu_cmd_access_mask(write | read));
++   tu_flush_for_stage<A8XX>(dev, cache, TU_STAGE_BR, TU_STAGE_BR, false);
++   return true;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+                        const VkDependencyInfo *pDependencyInfo)
+ {
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
+ 
++   if (!cmd_buffer->state.pass && cmd_buffer->device->physical_device->info->chip == A8XX &&
++       er11_simple_dependency(cmd_buffer->device, &cmd_buffer->state.cache, pDependencyInfo,
++                              cmd_buffer->state.ccu_state == TU_CMD_CCU_GMEM))
++      return;
+    tu_barrier(cmd_buffer, 1, pDependencyInfo, false);
+ }
  
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
 index 5e9c9c2..8f90823 100644
