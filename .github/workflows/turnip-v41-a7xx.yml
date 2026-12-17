@@ -32,8 +32,27 @@ jobs:
             test "$changed" = turnip-v41/performance.json || exit 0
           fi
           echo "eligible=true" >> "$GITHUB_OUTPUT"
-  build:
+  host-tests:
     needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install original recipe dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-aarch64-linux-gnu python3-pyelftools ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip pkg-config python3-packaging libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev python3-yaml
+          python3 -m pip install --break-system-packages meson mako
+      - name: Fetch pinned original recipe
+        run: |
+          git clone --no-checkout --filter=blob:none https://github.com/StevenMXZ/Adreno-Tools-Drivers.git "$RUNNER_TEMP/v41"
+          git -C "$RUNNER_TEMP/v41" checkout --detach bd4d551b3bc41a97efe6f54c8314678f3ed32540
+      - name: Test Mesa host code only
+        run: bash turnip-v41/build.sh "$RUNNER_TEMP/v41" --host-tests
+  build:
+    needs: [validate, host-tests]
     if: needs.validate.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -104,5 +123,7 @@ jobs:
             turnip-v41/dist/test_er8.cpp
             turnip-v41/dist/er11.patch
             turnip-v41/dist/test_er11.cpp
+            turnip-v41/dist/test_vfd.cpp
+            turnip-v41/dist/vfd-test.txt
             turnip-v41/dist/er11-test.txt
           if-no-files-found: error

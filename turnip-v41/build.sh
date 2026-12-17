@@ -10,7 +10,13 @@ export TURNIP_SOURCE_ID
 export BOOST_OUTPUT="$ROOT/dist"
 mkdir -p "$BOOST_OUTPUT"
 test "$(git -C "$RECIPE" rev-parse HEAD)" = bd4d551b3bc41a97efe6f54c8314678f3ed32540
-python3 - "$RECIPE/build_turnip.sh" <<'PY'
+MODE="${2:-release}"
+case "$MODE" in
+    --host-tests) ;;
+    release) python3 "$ROOT/performance.py" --verify "$ROOT/performance.json" ;;
+    *) exit 2 ;;
+esac
+python3 - "$RECIPE/build_turnip.sh" "$MODE" <<'PY'
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
@@ -61,6 +67,8 @@ ER8_INPUTS
     sed -i "s/ER11_SOURCE_ID/$TURNIP_SOURCE_ID/" src/freedreno/vulkan/tu_cmd_buffer.cc
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_er11.cpp" -o "$BOOST_OUTPUT/test-er11"
     "$BOOST_OUTPUT/test-er11" | tee "$BOOST_OUTPUT/er11-test.txt"
+    c++ -O2 -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_vfd.cpp" -o "$BOOST_OUTPUT/test-vfd"
+    "$BOOST_OUTPUT/test-vfd" | tee "$BOOST_OUTPUT/vfd-test.txt"
     cat >> src/freedreno/vulkan/meson.build <<'MESON'
 
 if not meson.is_cross_build()
@@ -86,14 +94,36 @@ MESON
     build_android
 '''
 assert s.count(old) == 1, "Exact V41 main hook missing"
+if sys.argv[2] == "--host-tests":
+    # No NDK, no shared library, no Android package. Request individual
+    # translation units only, to check generated register headers and ABI.
+    start = s.index('    if [ ! -d "$WORKDIR/$NDKVER" ]; then')
+    end = s.index('    rm -rf "$WORKDIR/mesa"', start)
+    s = s[:start] + s[end:]
+    s = s.replace("    package_driver\n", "", 1)
+    new = new.replace("    build_android\n", """
+    host="$BOOST_OUTPUT/host-fdl"
+    ninja -C "$host" -t targets all > "$host/targets.txt"
+    for unit in tu_cmd_buffer tu_pipeline; do
+        target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc[.]o$") {print $1; exit}' "$host/targets.txt")
+        test -n "$target"
+        ninja -C "$host" "$target"
+    done
+    echo "PASS host validation only"
+""")
+    assert "    build_android" not in new and "    package_driver" not in s[s.index("main() {"):]
 p.write_text(s.replace(old, new, 1))
 PY
 bash -n "$RECIPE/build_turnip.sh"
 (cd "$RECIPE" && bash build_turnip.sh)
+if [[ "$MODE" == --host-tests ]]; then
+    test -z "$(find "$RECIPE/turnip_workdir" "$BOOST_OUTPUT" -name 'libvulkan_freedreno.so' -o -name 'Turnip*.zip')"
+    exit 0
+fi
 python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT"
 git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.tar.gz"
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er11.patch,test_er11.cpp,performance.py,test_performance.py} "$BOOST_OUTPUT/"
+cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er11.patch,test_er11.cpp,test_vfd.cpp,performance.py,test_performance.py} "$BOOST_OUTPUT/"
 (cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)

@@ -12,9 +12,20 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 * The alternate IR3 schedule was rejected in all 44 synthetic trials in
   run 50004524148. The driver uses the ER8 compiler without a second trial.
 
+* A8xx defers vertex buffer packets to the next draw. It tracks changed
+  slots through partial binds, including null buffers. Only active slots
+  are encoded. An unknown input layout falls back to the dense mask.
+  Stride changes remain independent. Every new stream is immutable.
+* Direct vertex parameter uploads cover the union of the constant and UBO
+  ranges. Reuse checks the exact bytes and length within a recording.
+  The driver always emits the original load packets. Counters report
+  VFD words, equivalent dense words per generated stream, and VS uploads.
+
 ## Performance checks
 
-Ordinary pushes run validation only. The Android job needs a current
+On ordinary pushes, --host-tests runs the CPU tests and checks the two
+changed C++ translation units against generated Mesa headers. It bypasses
+NDK preparation, driver linking, packaging and uploads. The Android job needs a current
 performance.json and either a manual dispatch or a change to that file. Do not commit device logs. Run
 `python3 turnip-v41/performance.py LOG` locally to inspect the intervals.
 Use --export only with a matching logged source fingerprint. An independent
