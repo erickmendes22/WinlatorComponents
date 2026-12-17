@@ -45,6 +45,7 @@ new = '''    apply_variant_patches
     cp "$BOOST_ROOT/test_er6_nir.cpp" src/freedreno/vulkan/
     # Exact ER8 build 23 inputs, before applying the ER11 delta.
     sha256sum -c <<'ER8_INPUTS'
+7c46d0f566870165d1405244420c4b5603fdac9eb7892d703aff168fec322d76  src/freedreno/ir3/ir3_nir.c
 462c752432fbff8afb959fbfac419c4e30b8cfb2663e95a978ff36717ae5bf61  src/freedreno/vulkan/er8.h
 5b98d32963f1ad838ac2cc85fccb36d06d6885f0a727b7b5b1271a341a56be5d  src/freedreno/vulkan/er_push.h
 b01b261178405b5f1860e1ba7394d8419687f406fe0ca89bc29cceafaf5608d8  src/freedreno/vulkan/tu_cmd_buffer.cc
@@ -111,8 +112,8 @@ if sys.argv[2] == "--host-tests":
     new = new.replace("    build_android\n", """
     host="$BOOST_OUTPUT/host-fdl"
     ninja -C "$host" -t targets all > "$host/targets.txt"
-    for unit in tu_cmd_buffer tu_pipeline tu_descriptor_set tu_autotune; do
-        target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc[.]o$") {print $1; exit}' "$host/targets.txt")
+    for unit in tu_cmd_buffer tu_pipeline tu_descriptor_set tu_autotune ir3_nir; do
+        target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc?[.]o$") {print $1; exit}' "$host/targets.txt")
         test -n "$target"
         ninja -C "$host" "$target"
     done

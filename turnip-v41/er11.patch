@@ -114,6 +114,69 @@ index 82f169f..8911dbc 100644
     unsigned count = check<A6XX>() + check<A7XX>() + check<A8XX>();
     printf("%u descriptor comparisons passed\n", count);
  }
+diff --git a/src/freedreno/ir3/er11_reads.h b/src/freedreno/ir3/er11_reads.h
+new file mode 100644
+index 0000000..f78557e
+--- /dev/null
++++ b/src/freedreno/ir3/er11_reads.h
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++/* NIR already checks resource identity, aliasing and robust address wrap.
++ * ISAM.V can read xz, xzw or xyw with a single instruction. Limit the
++ * unused component to one interior word in a single aligned vec4.
++ * No expansion before the first or after the last requested component.
++ */
++static inline bool
++er11_read_span(unsigned align_mul, unsigned align_offset,
++               unsigned bits, unsigned components, int64_t gap,
++               nir_intrinsic_instr *lo, nir_intrinsic_instr *hi)
++{
++   if (gap != 4 || bits != 32 || components < 3 || components > 4 ||
++       align_mul < 16 || align_offset % 4 ||
++       (align_offset & 15) + 4 * components > 16 ||
++       lo->intrinsic != nir_intrinsic_load_ssbo ||
++       hi->intrinsic != nir_intrinsic_load_ssbo ||
++       lo->def.bit_size != 32 || hi->def.bit_size != 32 ||
++       lo->def.num_components + hi->def.num_components + 1u != components)
++      return false;
++
++   const unsigned required = ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER;
++   const unsigned forbidden = ACCESS_COHERENT | ACCESS_VOLATILE | ACCESS_ATOMIC;
++   const unsigned a = nir_intrinsic_access(lo), b = nir_intrinsic_access(hi);
++   return a == b && (a & required) == required && !(a & forbidden);
++}
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 3cc1114..e9cc1b2 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -12,6 +12,7 @@
+ 
+ #include "ir3_compiler.h"
+ #include "ir3_nir.h"
++#include "er11_reads.h"
+ #include "ir3_ra.h"
+ #include "ir3_shader.h"
+ 
+@@ -170,10 +171,15 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
+                              int64_t hole_size, nir_intrinsic_instr *low,
+                              nir_intrinsic_instr *high, void *data)
+ {
+-   if (hole_size > 0 || !nir_num_components_valid(num_components))
++   struct ir3_compiler *compiler = data;
++   if (!nir_num_components_valid(num_components))
+       return false;
++   if (hole_size > 0)
++      return compiler->gen == 8 && compiler->has_isam_ssbo &&
++             compiler->info->props.has_isam_v &&
++             er11_read_span(align_mul, align_offset, bit_size, num_components,
++                            hole_size, low, high);
+ 
+-   struct ir3_compiler *compiler = data;
+    unsigned byte_size = bit_size / 8;
+ 
+    if (low->intrinsic == nir_intrinsic_load_const_ir3)
 diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
 new file mode 100644
 index 0000000..3c85d50
@@ -352,6 +415,101 @@ index 0000000..48b3e8e
 +                         (probability >= 99 && sysmem);
 +   return dominant && (random / 100) % 8 != 0;
 +}
+diff --git a/src/freedreno/vulkan/test_er6_nir.cpp b/src/freedreno/vulkan/test_er6_nir.cpp
+index 441dece..31653c0 100644
+--- a/src/freedreno/vulkan/test_er6_nir.cpp
++++ b/src/freedreno/vulkan/test_er6_nir.cpp
+@@ -1,3 +1,4 @@
++#include <initializer_list>
+ // SPDX-License-Identifier: MIT
+ #include <cstdio>
+ #include <cstdlib>
+@@ -87,9 +88,85 @@ static void test(unsigned drop, bool dual, bool fb)
+    ralloc_free(s);
+ }
+ 
++#include "../ir3/er11_reads.h"
++static bool sparse_callback(unsigned m, unsigned off, unsigned bits, unsigned n,
++                            int64_t gap, nir_intrinsic_instr *a,
++                            nir_intrinsic_instr *b, void *)
++{
++   return er11_read_span(m, off, bits, n, gap, a, b);
++}
++
++static void sparse_test(unsigned base, unsigned skip, unsigned left, unsigned right,
++                        unsigned flags, bool other_buffer, bool expect)
++{
++   static const nir_shader_compiler_options opts = {};
++   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &opts, "A8xx reads");
++   b.shader->info.workgroup_size[0] = b.shader->info.workgroup_size[1] =
++      b.shader->info.workgroup_size[2] = 1;
++   auto *buf = nir_imm_int(&b, 0);
++   auto read = [&](nir_def *index, unsigned offset, unsigned n) {
++      auto *v = nir_load_ssbo(&b, n, 32, index, nir_imm_int(&b, offset));
++      auto *i = nir_def_as_intrinsic(v);
++      nir_intrinsic_set_access(i, (gl_access_qualifier)flags);
++      nir_intrinsic_set_align(i, 16, offset % 16);
++      return v;
++   };
++   auto *x = read(buf, base, left);
++   auto *y = read(other_buffer ? nir_imm_int(&b, 1) : buf, base + left*4 + skip, right);
++   auto *sum = nir_iadd(&b, nir_channel(&b,x,0), nir_channel(&b,y,right-1));
++   auto *out = nir_store_ssbo(&b, sum, nir_imm_int(&b, 2), nir_imm_int(&b, 0));
++   nir_intrinsic_set_align(out,4,0);
++   nir_intrinsic_set_write_mask(out,1);
++   nir_load_store_vectorize_options v = {};
++   v.callback = sparse_callback;
++   v.modes = v.robust_modes = nir_var_mem_ssbo;
++   nir_validate_shader(b.shader, "before sparse reads");
++   nir_opt_load_store_vectorize(b.shader,&v);
++   nir_validate_shader(b.shader, "after sparse reads");
++   CHECK(count_op(b.shader,nir_intrinsic_load_ssbo) == (expect ? 1u : 2u));
++   if (expect) {
++      nir_foreach_block(block,nir_shader_get_entrypoint(b.shader)) {
++         nir_foreach_instr_safe(ins,block) {
++            if (ins->type != nir_instr_type_intrinsic) continue;
++            auto *i = nir_instr_as_intrinsic(ins);
++            if (i->intrinsic != nir_intrinsic_load_ssbo) continue;
++            CHECK(i->def.num_components == left + right + 1);
++            CHECK(nir_src_as_uint(i->src[1]) == base);
++            b.cursor = nir_before_instr(ins);
++            auto *data = nir_imm_ivec4(&b, 1, 10, 100, 1000);
++            nir_def_rewrite_uses(&i->def,nir_trim_vector(&b,data,i->def.num_components));
++         }
++      }
++      while (nir_opt_constant_folding(b.shader) | nir_opt_copy_prop(b.shader)) {}
++      CHECK(nir_src_is_const(out->src[0]));
++      CHECK(nir_src_as_uint(out->src[0]) == (left+right == 2 ? 101u : 1001u));
++   }
++   ralloc_free(b.shader);
++}
++
++static void test_reads()
++{
++   const unsigned ro = ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER;
++   unsigned cases=0, merged=0;
++   for (unsigned base : {0u,4u,8u,12u,16u})
++      for (unsigned gap : {4u,8u})
++         for (unsigned x : {1u,2u})
++            for (unsigned y : {1u,2u})
++               for (unsigned flags : {ro,0u,unsigned(ACCESS_NON_WRITEABLE),unsigned(ro|ACCESS_COHERENT)})
++                  for (bool other : {false,true}) {
++                     const bool ok = !other && flags==ro && gap==4 &&
++                        base%16 + 4*(x+y+1) <= 16;
++                     sparse_test(base,gap,x,y,flags,other,ok);
++                     ++cases;
++                     merged+=ok;
++                  }
++   printf("PASS sparse SSBO: %u cases, %u two-to-one loads, endpoint values checked\n",cases,merged);
++}
++
+ int main()
+ {
+    glsl_type_singleton_init_or_ref();
++   test_reads();
+    for (unsigned i=0; i<256; ++i) {
+       test(i,false,false);
+       test(i,true,false);
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
 index 9abc092..ddbeb73 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
