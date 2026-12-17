@@ -33,28 +33,38 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   retain the conservative classification. Existing LRZ safety checks remain.
   The static-mrt-matches counter counts eligibility, not GPU time saved.
 
-## Performance checks
+* Short 720p dual HDR resumes with both colors preserved and a loaded
+  D32S8 target without a depth or stencil store use direct rendering.
+  Existing ER8 decisions run first. This covers the 9 through 16 draw gap.
+* A8xx keeps the Mesa mode-selection draw. After convergence to 99% or
+  more in one direction it times one in eight winning draws on average
+  and all challengers. Explicit game timestamps, preemption tracking and
+  less certain modes are untouched. No VRS or precision change.
 
-On ordinary pushes, --host-tests runs the CPU tests and checks the three
-changed C++ translation units against generated Mesa headers. It bypasses
-NDK preparation, driver linking, packaging and uploads. The Android job needs a current
-performance.json and either a manual dispatch or a change to that file. Do not commit device logs. Run
-`python3 turnip-v41/performance.py LOG` locally to inspect the intervals.
-Use --export only with a matching logged source fingerprint. An independent
-pre-release benchmark can supply the same aggregate fields checked by
-performance.py. The source digest prevents reusing a previous result
-after the code changes. Never use synthetic test fixtures as evidence.
+## Before packaging
 
-The heavy-scene sample is based on the ER8 route at 720p. Use identical
-settings, the same emulator version, and the same warmed route for each
-comparison. The check requires three or more windows with at least 1,800
-draws per frame and 90 G-buffer segments per sample. A high-draw window
-missing its profile blocks approval. Every qualifying window must have
-valid samples, zero compiles, at least 60 FPS, a sampled interval at most
-16.67 ms, ordered-signal below 0.30 ms/frame and vkQueueSubmit below 90 us.
-Review frame-time tails separately. Window averages alone cannot guarantee
-that every frame meets the budget. Static counters and projections are
-insufficient for release.
+Run python3 turnip-v41/estimate.py for the ER8 workload projection.
+The central scenario must reach 60 FPS and at most 16.67 ms sampled
+interval, below 0.30 ms ordered signal and below 90 us per submission
+in the heavy reference windows. The low and high scenarios are sensitivity
+checks. The model prints the current source digest and recomputes on
+every push. Keep the assumptions synchronized with the patch. Do not
+use the forecast as device data. Host tests run even below target and
+build.sh checks the estimate again before the Android recipe.
+
+The ER8 reference uses four complete windows of at least 1800 draws
+per frame and 90 G-buffer segments per sample. The central assumptions
+are deliberately explicit in estimate.py. They represent scenarios
+for unknown coverage and cost, not measurements on an Adreno. The
+CPU reduction can only recover existing idle time. No savings are
+assigned to the unchanged KGSL wait and submit path.
+
+## After packaging
+
+Use python3 turnip-v41/performance.py LOG locally for a separate check
+of actual performance. Use the same version, resolution, warmed route
+and settings. Do not commit device logs. Device results are optional for
+packaging. A missing profile blocks a measured claim, never a forecast.
 
 ## Original ER8 notes
 

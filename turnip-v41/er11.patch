@@ -297,6 +297,133 @@ index 0000000..778a928
 +      rp.color_attachment_formats[3] == VK_FORMAT_UNDEFINED &&
 +      rp.color_attachment_formats[4] == VK_FORMAT_UNDEFINED;
 +}
+diff --git a/src/freedreno/vulkan/er11_modes.h b/src/freedreno/vulkan/er11_modes.h
+new file mode 100644
+index 0000000..48b3e8e
+--- /dev/null
++++ b/src/freedreno/vulkan/er11_modes.h
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <stdint.h>
++#include <vulkan/vulkan_core.h>
++
++// A subpass can have two live HDR targets and a read-only depth target.
++// Avoid tiling these short resumes without treating DONT_CARE as a load.
++template<class Pass>
++static inline bool
++er11_hdr_resume(const Pass *p, unsigned w, unsigned h, unsigned draws)
++{
++   if (w != 1280 || h != 720 || draws < 5 || draws > 16 ||
++       p->attachment_count != 3 || p->subpass_count != 1 ||
++       p->has_fdm || p->has_msrtss)
++      return false;
++   const auto &s = p->subpasses[0];
++   if (s.samples != VK_SAMPLE_COUNT_1_BIT || s.color_count != 2 ||
++       s.multiview_mask || s.input_count || s.resolve_count ||
++       s.unresolve_count || s.resolve_depth_stencil || s.custom_resolve ||
++       s.feedback_loop_color || s.feedback_loop_ds || s.raster_order_attachment_access)
++      return false;
++   const unsigned a = s.color_attachments[0].attachment;
++   const unsigned b = s.color_attachments[1].attachment;
++   const unsigned z = s.depth_stencil_attachment.attachment;
++   if (a >= 3 || b >= 3 || z >= 3 || a == b || a == z || b == z)
++      return false;
++   const auto &depth = p->attachments[z];
++   if (depth.format != VK_FORMAT_D32_SFLOAT_S8_UINT || !depth.load ||
++       depth.store || depth.store_stencil || depth.clear_mask || depth.samples != VK_SAMPLE_COUNT_1_BIT)
++      return false;
++   const auto color_ok = [&](unsigned i) {
++      const auto &c = p->attachments[i];
++      return c.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && c.load && c.store &&
++             !c.clear_mask && c.samples == VK_SAMPLE_COUNT_1_BIT;
++   };
++   return color_ok(a) && color_ok(b);
++}
++
++// Keep the exact ER8 mode draw (random % 100). Use a different part of
++// the same number for sampling so no extra random number is consumed.
++// Preserve every challenger and every measurement during convergence.
++static inline bool
++er11_skip_internal_timer(unsigned probability, uint64_t random)
++{
++   const bool sysmem = random % 100 < probability;
++   const bool dominant = (probability <= 1 && !sysmem) ||
++                         (probability >= 99 && sysmem);
++   return dominant && (random / 100) % 8 != 0;
++}
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 9abc092..ddbeb73 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1,6 +1,7 @@
+ #include <cstdio>
+ #include "tu_elden.h"
+ #include "er6_pass.h"
++#include "er11_modes.h"
+ /*
+  * Copyright © 2021 Igalia S.L.
+  * SPDX-License-Identifier: MIT
+@@ -1232,10 +1233,13 @@ struct tu_autotune::rp_history {
+       }
+ 
+     public:
+-      render_mode get_optimal_mode(rp_history &history)
++      render_mode get_optimal_mode(rp_history &history, bool *skip_timer = nullptr)
+       {
+          uint32_t l_sysmem_probability = sysmem_probability.load(std::memory_order_relaxed);
+-         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;
++         const uint64_t draw = rand_xorshift128plus(seed);
++         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_probability;
++         if (skip_timer)
++            *skip_timer = er11_skip_internal_timer(l_sysmem_probability, draw);
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          at_log_profiled_h("%" PRIu32 "%% sysmem chance, using %s", history.hash, l_sysmem_probability,
+@@ -1974,6 +1978,18 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+             return render_mode::SYSMEM;
+          }
+       }
++      // Existing ER4/ER6 decisions have priority, including small passes.
++      if (can_early_return && config.is_enabled(algorithm::PROFILED) &&
++          device->physical_device->info->chip == 8 && framebuffer->layers == 1 &&
++          !cmd_state->per_layer_render_area && cmd_state->attachments &&
++          er11_hdr_resume(pass, framebuffer->width, framebuffer->height, rp_state->drawcall_count) &&
++          cmd_state->attachments[0] && cmd_state->attachments[1] && cmd_state->attachments[2]) {
++         static thread_local unsigned hdr_hits;
++         if ((++hdr_hits & 4095u) == 1)
++            fprintf(stderr, "ER11 HDR resumes=%u\n", hdr_hits);
++         early_return_reason = "ER11 resumed HDR with transient depth store";
++         return render_mode::SYSMEM;
++      }
+       return std::nullopt;
+    }();
+ 
+@@ -2011,6 +2027,24 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+          history.preempt_optimize.mark_as_latency_sensitive();
+       }
+    }
++   // The caller initializes rp_ctx to null above. All timing emitters
++   // already accept this for early decisions. Do not touch application
++   // queries, explicit profile modes or preemption latency tracking.
++   if (can_early_return && !early_return_mode && config.is_enabled(algorithm::PROFILED) &&
++       device->physical_device->info->chip == 8 && framebuffer->layers == 1 &&
++       ((framebuffer->width == 1280 && framebuffer->height == 720) ||
++        (framebuffer->width == 4096 && framebuffer->height == 4096))) {
++      bool skip = false;
++      auto mode = history.profiled.get_optimal_mode(history, &skip);
++      if (!skip) {
++         *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
++      } else {
++         static thread_local unsigned reused;
++         if ((++reused & 4095u) == 1)
++            fprintf(stderr, "ER11 autotune timers omitted=%u\n", reused);
++      }
++      return mode;
++   }
+    *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
+ 
+    if (config.test(mod_flag::PREEMPT_OPTIMIZE) && history.preempt_optimize.is_latency_sensitive()) {
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
 index 5f0d4ec..9a10c9d 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc

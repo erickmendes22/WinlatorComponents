@@ -39,5 +39,31 @@ class Gate(unittest.TestCase):
         self.assertFalse(accepted({}))
 
 
+
+class Projection(unittest.TestCase):
+    def test_no_double_count(self):
+        from estimate import BASE, SCENARIOS, project
+        for w in BASE:
+            low,mid,high = [project(w, a) for a in SCENARIOS.values()]
+            self.assertEqual(low['saved_ms'],0)
+            self.assertLess(mid['saved_ms'],high['saved_ms'])
+            for row in (low,mid,high):
+                self.assertLessEqual(row['gap'],min(row['cpu_raw'],w.gap))
+                self.assertAlmostEqual(row['saved_ms'],sum(row[k] for k in ('gap','hdr','compute','lrz')))
+                self.assertAlmostEqual(row['display_ms'] + row['saved_ms'],1000/w.fps)
+                self.assertAlmostEqual(row['interval_ms'] + row['saved_ms'],w.interval)
+                self.assertLessEqual(row['lrz'],w.gbuffer-w.demote_labels)
+
+    def test_estimate_release(self):
+        from estimate import BASE, meets
+        row=dict(display_ms=16.66,interval_ms=16.67,ordered_ms=.29,submit_us=89)
+        rows=[row.copy() for w in BASE]
+        self.assertTrue(meets(rows))
+        self.assertFalse(meets(rows[:-1]))
+        for k,v in [('display_ms',16.68),('interval_ms',16.68),('ordered_ms',.3),
+                    ('submit_us',90),('submit_us',float('nan')),('display_ms',-1)]:
+            self.assertFalse(meets(rows[:-1]+[dict(row,**{k:v})]))
+
+
 if __name__ == '__main__':
     unittest.main()
