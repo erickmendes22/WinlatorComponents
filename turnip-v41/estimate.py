@@ -62,9 +62,9 @@ SCENARIOS = {
 # soft delay estimates included. No direct conversion of slots to clocks.
 # Each row stores (old, new) for slots, estimated stalls and max waves.
 EXPORT_AB = (
-    ((300, 241), (88, 79), (32, 32)),
-    ((301, 236), (77, 68), (32, 32)),
-    ((300, 241), (88, 79), (32, 32)),
+    ((300, 232), (88, 76), (32, 32)),
+    ((301, 234), (77, 56), (32, 32)),
+    ((300, 232), (88, 76), (32, 32)),
     ((274, 265), (85, 87), (32, 32)),
 )
 

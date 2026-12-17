@@ -1,6 +1,6 @@
 # Reproducing the ER11 host tests
 
-The production recipe stays at 66d7883b. The files in this directory do not
+The files in this directory do not
 change the Android gate. Use Linux x86-64, Python 3.12 and GCC with C++17.
 Run commands from the repository root. No game inputs belong in CI or Git.
 
@@ -25,12 +25,12 @@ does not establish any KGSL, vkQueueSubmit or frame time improvement.
 
 Use only trusted input. The host compiler ingests SPIR-V directly. It does
 not sandbox the shader compiler. Use a throwaway directory outside Git.
-Get er11_ir3 and ir3-static.tar.gz from run 50031179681. Preserve a copy
+Get er11_ir3 and ir3-static.tar.gz from the same current host run. Preserve a copy
 of ir3_nir.c after the 19 ER8 input checks in build.sh and before er11.patch.
 Use the fully patched ER11 Mesa source tree for the headers. Install the
 zlib and zstd development libraries. Relinking replaces ir3_nir.c.o in the
 same host dependency closure. This is a controlled ER8 reference, not a
-complete historical driver. Run 50030320208 provides the optional previous
+complete historical driver. Run 50031179681 provides the optional previous
 er11_ir3. Restore execute permission after downloading artifacts.
 
 ```sh
@@ -56,7 +56,7 @@ including the preamble debit. Estimate inputs must be reviewed after any
 cache change. The score of slots plus ss_wait and sy_wait is a compiler
 proxy. Always inspect more_wait separately. Never convert it to time.
 
-On the recovered snapshot, the two reference links and both candidate
+For run 49 on the recovered snapshot, the two reference links and both candidate
 runs agreed on 302 pairs and 252 isolated modules. There were 84 shorter
 pairs, 218 ties, 12 with a higher delay estimate alone and none with
 higher combined cost, more spills or fewer waves. Run 49 versus 48
@@ -80,3 +80,12 @@ All 252 G-buffer pairs omit locations 3 and 4. Both fixtures produce three
 fragment exports per pair. All 50 D16 pairs have a kill chain and no color
 declaration. One declares FragDepth and needs that export. Never remove
 a depth output or a coverage test merely because a pass lacks color.
+
+
+## Split cutout scheduling after run 52
+
+The scheduler comparison uses run 49 as the previous candidate. Relink the
+current bundle for both controls so the post-RA object is identical. Only
+sel=1 sets cutout_samples. The local replay reduced FS slots in 14 linked
+pairs and nine standalone modules. No wait estimate grew against run 49.
+Ten linked cases retain higher estimated waits against the ER8 control.

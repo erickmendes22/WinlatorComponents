@@ -1,0 +1,14 @@
+diff --git a/src/freedreno/ir3/ir3_postsched.c b/src/freedreno/ir3/ir3_postsched.c
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -237,5 +237,10 @@
+     * warps.
+     */
+    foreach_sched_node (n, &ctx->dag->heads) {
++      /* In split cutouts, issuing every barycentric first can leave
++       * texture dependencies idle. Keep the normal priority for all
++       * other shaders. The general ready list still includes inputs. */
++      if (ctx->v->shader_options.cutout_samples)
++         break;
+       if (!is_input(n->instr))
+          continue;

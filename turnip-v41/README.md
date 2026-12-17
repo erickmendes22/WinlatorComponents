@@ -26,6 +26,10 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   of resource lowering. Compact G-buffer cutouts move the final demote
   to merge edges when only PHIs and a boolean negation intervene.
   Their scheduler may expose one additional live scalar to fill idle slots.
+  The post-RA scheduler also lets ready texture instructions compete with
+  barycentric inputs on these split cutouts. The dependency graph, sync
+  flag computation and hard delay checks remain intact. Later input
+  consumption may delay release of varying storage on the hardware.
   Straight-line opaque G-buffer shaders with at most three samples and
   four buffer bindings can use the normalized export fold.
 * The vertex pass is restricted to the A840 layouts above, with no
@@ -90,7 +94,7 @@ A separate run covers 252 linked G-buffer pairs and 50 linked D16 pairs.
 The reconstructed [private replay](validation/README.md) found fewer
 instruction slots in at least one stage of 84 of the 302 pairs.
 Across pairs the VS slot sum fell from 78660 to 78142 and the FS sum from
-98109 to 96107. These counts weight each permutation once. They are static
+98109 to 95987. These counts weight each permutation once. They are static
 compiler statistics and include both sides of conditional branches.
 
 The forecast weights seven linked fragment labels by their per-window
