@@ -87,8 +87,9 @@ fixture with the ER8 ir3_nir.c and compare its sel=0 with the new sel=1.
 
 The local comparison includes 205 G-buffer and 47 depth fragment modules.
 A separate run covers 252 linked G-buffer pairs and 50 linked D16 pairs.
-88 of the 302 pairs use fewer instruction slots in at least one stage.
-Across pairs the VS slot sum fell from 78674 to 78142 and the FS sum from
+The reconstructed [private replay](validation/README.md) found fewer
+instruction slots in at least one stage of 84 of the 302 pairs.
+Across pairs the VS slot sum fell from 78660 to 78142 and the FS sum from
 98109 to 96107. These counts weight each permutation once. They are static
 compiler statistics and include both sides of conditional branches.
 

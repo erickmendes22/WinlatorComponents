@@ -1,0 +1,67 @@
+# Reproducing the ER11 host tests
+
+The production recipe stays at 66d7883b. The files in this directory do not
+change the Android gate. Use Linux x86-64, Python 3.12 and GCC with C++17.
+Run commands from the repository root. No game inputs belong in CI or Git.
+
+```sh
+V=turnip-v41/validation
+python3 -B "$V/check.py"
+g++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread "$V/queue.cpp" -o /tmp/er11-queue
+/tmp/er11-queue > /tmp/er11-queue.csv
+```
+
+The reconstructed two-thread test has one outstanding request. A worker
+creates and destroys one shared batch per request. It uses either individual
+allocations with per-owner locks or er11_entries and er11_release_owners.
+Each eighth record owns a simulated allocation. Single-entry batches use
+the destructor fallback. The CSV reports worker CPU inside the batch and
+end-to-end round-trip wall time in microseconds per request. They overlap.
+There are 64 warmups and 2048 requests per round. Compare five alternating
+rounds at each size. Timing is informational. A faster synthetic workload
+does not establish any KGSL, vkQueueSubmit or frame time improvement.
+
+## Private A840 replay
+
+Use only trusted input. The host compiler ingests SPIR-V directly. It does
+not sandbox the shader compiler. Use a throwaway directory outside Git.
+Get er11_ir3 and ir3-static.tar.gz from run 50031179681. Preserve a copy
+of ir3_nir.c after the 19 ER8 input checks in build.sh and before er11.patch.
+Use the fully patched ER11 Mesa source tree for the headers. Install the
+zlib and zstd development libraries. Relinking replaces ir3_nir.c.o in the
+same host dependency closure. This is a controlled ER8 reference, not a
+complete historical driver. Run 50030320208 provides the optional previous
+er11_ir3. Restore execute permission after downloading artifacts.
+
+```sh
+V=turnip-v41/validation
+python3 -B "$V/relink.py" /path/to/patched/mesa /path/to/er8_nir.c ir3-static.tar.gz /tmp/fixtures
+python3 -B "$V/replay.py" /path/to/cache.zip /tmp/fixtures/er8_ref ./er11_ir3 /tmp/replay \
+    --check-local /tmp/fixtures/er11_local --previous /path/to/48/er11_ir3
+python3 -B "$V/check.py" /tmp/replay
+```
+
+The reader supports one ARM64 v8 native-center1 cache layout. It joins
+the stage hashes to the 64-bit HashCombine of program and permutation.
+It sorts by module names and weights each distinct key pair once, even
+when two permutations contain identical code. Linked D16 has no stencil.
+Isolated zero-color modules include other depth formats as a stress test.
+No inference about the active shader path for those formats follows.
+
+The reference uses sel=0. Candidates use sel=1. The optional local check
+compares every emitted field for both selections. The CSV reports anonymous
+case numbers, counts and static estimates. The per-snapshot check is valid
+only for the same sorted input population. It checks seven model groups
+including the preamble debit. Estimate inputs must be reviewed after any
+cache change. The score of slots plus ss_wait and sy_wait is a compiler
+proxy. Always inspect more_wait separately. Never convert it to time.
+
+On the recovered snapshot, the two reference links and both candidate
+runs agreed on 302 pairs and 252 isolated modules. There were 84 shorter
+pairs, 218 ties, 12 with a higher delay estimate alone and none with
+higher combined cost, more spills or fewer waves. Run 49 versus 48
+saved 518 VS slots in 8 pairs. All eight also improved in FS against the
+reference. The previous 88-pair count and 78674 VS baseline could not be
+reproduced. The replay gives 78660 VS slots before and 78142 after.
+Differences in the old local reference cannot be attributed without its
+original binaries and per-case output. The seven FS model inputs agree.

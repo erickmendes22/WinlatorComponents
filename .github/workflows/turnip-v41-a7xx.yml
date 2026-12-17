@@ -19,6 +19,17 @@ jobs:
         run: |
           python3 turnip-v41/test_performance.py
           bash -n turnip-v41/build.sh
+      - name: Check replay parser and two-thread batch lifetime
+        run: |
+          python3 -B turnip-v41/validation/check.py
+          g++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread turnip-v41/validation/queue.cpp -o "$RUNNER_TEMP/queue"
+          "$RUNNER_TEMP/queue" | tee "$RUNNER_TEMP/queue.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ER11-queue-linux
+          path: ${{ runner.temp }}/queue.csv
+          if-no-files-found: error
+          retention-days: 7
       - name: Estimate gains against the four ER8 heavy windows
         id: targets
         run: |
@@ -84,6 +95,17 @@ jobs:
         run: |
           python3 -m py_compile turnip-v41/apply_a7xx.py turnip-v41/apply_r8.py turnip-v41/package.py
           bash -n turnip-v41/build.sh
+      - name: Check replay parser and two-thread batch lifetime
+        run: |
+          python3 -B turnip-v41/validation/check.py
+          g++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread turnip-v41/validation/queue.cpp -o "$RUNNER_TEMP/queue"
+          "$RUNNER_TEMP/queue" | tee "$RUNNER_TEMP/queue.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ER11-queue-linux
+          path: ${{ runner.temp }}/queue.csv
+          if-no-files-found: error
+          retention-days: 7
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
