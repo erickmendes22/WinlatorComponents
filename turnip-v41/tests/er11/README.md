@@ -31,3 +31,17 @@ python3 -B "$D/shadows.py" /caminho/mesa ir3-static.tar.gz /caminho/cache.zip /t
 O verificador exige os sete grupos da projeção e os mesmos números de saídas, descartes e buffers. Compara a contagem de instruções, atrasos estimados, preâmbulo, registros, ocupação e acessos de spill com a execução 49. O controle ER8 continua separado. A contagem de atrasos pode aumentar em alguns pares contra a ER8 e aparece separadamente no relatório.
 
 A sonda de sombras recompila uma cópia temporária do escalonador e compara a prioridade original com os limiares 14, 16 e 18. As três opções usam a mesma regra para três amostras. Os arquivos de entrada e os resultados por módulo ficam locais. Use apenas arquivos de origem confiável. O teste não avalia imagens nem mede tempos de execução na GPU.
+
+## Endereços de fragmentos e meta de GPU
+
+A execução 57 é o controle imediatamente anterior ao ajuste de endereços. Repita o teste privado com o executável dessa execução em `--previous` e use o comando abaixo. O número identifica o controle escolhido pelo operador. Confira também o SHA-256 dos binários.
+
+```sh
+python3 -B turnip-v41/tests/er11/verify.py --replay /tmp/replay --previous-run 57 --gpu-target
+```
+
+O teste de GPU verifica os sete grupos de fragmentos contra a referência ER8, desconta o custo do preâmbulo e exige pelo menos 1 ms de GPU ativa em cada janela central antes de arredondar. O ganho de CPU e o intervalo ocioso ficam fora desse cálculo. Os critérios adicionais de publicação Android continuam em `estimate.meets`.
+
+O teste do compilador cobre A830 e A840. Ele exige que as leituras SSBO e de textura permaneçam nos blocos originais. Verifica também a rejeição de cadeias longas, dependências de memória, constantes indiretas e combinações de opções inválidas. O filtro trabalha com a estrutura do shader, sem identificar arquivos do jogo.
+
+O modelo usa contagens estáticas e a mesma exposição de 50% aplicada anteriormente. Ele não observa o número de pixels descartados antes de cada cálculo. Antecipar aritmética pode aumentar o trabalho nesses pixels. O cache usado para selecionar a regra é o mesmo da comparação. A projeção não mede o tempo na GPU nem a qualidade da imagem.

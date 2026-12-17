@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check the two queue controls and an optional local IR3 replay against run 49."""
+"""Check the two queue controls and an optional local IR3 replay against a previous host run."""
 from argparse import ArgumentParser
 from pathlib import Path
 from statistics import median
@@ -41,7 +41,7 @@ def clock(data):
         print(n, *times)
 
 
-def check_replay(path):
+def check_replay(path, previous_run):
     verify(path)
     summary = json.loads((path/'summary.json').read_text())
     require(summary['checked_local'] is True, 'repeat with --check-local')
@@ -57,26 +57,39 @@ def check_replay(path):
             require(row['prev_pre'] >= row['new_pre'], 'preamble regression '+row['case'])
             previous.append(dict(row, **{'old_'+k:row['prev_'+k] for k in FIELDS}))
         delta = stats(previous)
-        print(group, 'vs run 49', delta)
+        print(group, 'vs run', previous_run, delta)
         for metric in ('longer','more_wait','more_slots_plus_wait','more_regs',
                        'more_spill','fewer_waves'):
-            require(not delta[metric], 'regression vs run 49 in '+metric)
+            require(not delta[metric], f'regression vs run {previous_run} in '+metric)
         require(delta['shorter'] > 0, 'no new improvement')
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--replay', type=Path, help='local replay with --previous from run 49')
+    parser.add_argument('--replay', type=Path, help='local replay including --previous')
+    parser.add_argument('--previous-run', type=int, choices=(49, 57), default=49,
+                        help='label for the binary actually supplied to replay.py')
+    parser.add_argument('--gpu-target', action='store_true',
+                        help='require local A/B evidence and 1 ms active GPU per central window')
     parser.add_argument('--queue', type=Path, default=ROOT/'dados')
     args = parser.parse_args()
     fila.report(args.queue)
     clock(args.queue)
     if args.replay:
-        check_replay(args.replay)
+        check_replay(args.replay, args.previous_run)
     result = estimate.estimate()
     print('active GPU savings, central model (ms)',
           [round(x['gpu_active_saved_ms'], 6) for x in result['central_windows']])
     print('Android gate', result['eligible'])
+    if args.gpu_target:
+        require(args.replay, 'supply a checked replay')
+        rows = result['central_windows']
+        require(len(rows) == len(estimate.BASE) == 4, 'incomplete projection')
+        for row in rows:
+            active = row['gpu_active_saved_ms']
+            require(math.isfinite(active) and active >= 1., 'below GPU target')
+            require(math.isclose(active, row['saved_ms'] - row['gap']), 'idle credit')
+        print('PASS 1 ms projected active GPU in every central window')
 
 
 if __name__ == '__main__':

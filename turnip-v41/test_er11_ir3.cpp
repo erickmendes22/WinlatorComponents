@@ -14,6 +14,7 @@
 #include "spirv/nir_spirv.h"
 #include "er6_nir.h"
 #include "er11_sat.h"
+#include "er11_address.h"
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"failed: %s at %d\n",#x,__LINE__); abort(); } } while (0)
 
 
@@ -281,6 +282,62 @@ static void synthetic(struct ir3_compiler *c, const char *model, unsigned mode)
 }
 
 
+static void check_address(struct ir3_compiler *c)
+{
+   // Positive cases cover both colour and depth. Negative cases must
+   // abandon the entire plan, including a valid coordinate prefix.
+   enum Mode { Color, Shadow, Disabled, Mixed, NoKill, Fetch, Write,
+               Deep, Long, Indirect, SampleSource, MemorySource, NoLoad, Count };
+   for (unsigned m = 0; m < Count; ++m) {
+      auto b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                              ir3_get_compiler_options(c), "address");
+      auto *s = b.shader;
+      auto *xy = nir_trim_vector(&b, nir_load_frag_coord(&b), 2);
+      auto *x = nir_channel(&b, xy, 0);
+      auto *zero = nir_imm_int(&b, 0);
+      auto *index = nir_f2u32(&b, x);
+      nir_tex_builder args = {};
+      args.coord = xy;
+      args.dim = GLSL_SAMPLER_DIM_2D;
+      args.dest_type = nir_type_float32;
+      nir_build_tex(&b, nir_texop_tex, args);
+      auto *cond = nir_flt(&b, x, nir_imm_float(&b, 12.0f));
+      auto *branch = nir_push_if(&b, cond);
+      auto *child = nir_if_first_then_block(branch);
+      auto *parent = nir_def_instr(cond)->block;
+      auto *uv = nir_vec2(&b, nir_iand(&b, x, nir_imm_int(&b, -2)), x);
+      args.coord = uv;
+      auto *tex = nir_build_tex(&b, nir_texop_tex, args);
+      auto *offset = nir_load_const_ir3(&b, 1, 32, m == Indirect ? index : zero);
+      if (m == SampleSource)
+         offset = nir_channel(&b, tex, 0);
+      if (m == MemorySource)
+         offset = nir_load_ssbo_ir3(&b, 1, 32, zero, index, index);
+      for (unsigned n = 0; n < (m == Deep ? 13u : 1u); ++n)
+         offset = nir_iadd(&b, offset, index);
+      if (m == Long)
+         for (unsigned n = 0; n < 40; ++n)
+            nir_iadd(&b, offset, index);
+      auto *addr = nir_ushr_imm(&b, offset, 2);
+      auto *read = m == NoLoad ? nullptr : nir_load_ssbo_ir3(&b, 1, 32, zero, addr, addr);
+      nir_pop_if(&b, nullptr);
+      s->info.fs.uses_discard = m != NoKill;
+      s->info.fs.uses_fbfetch_output = m == Fetch;
+      s->info.writes_memory = m == Write;
+      unsigned color = m == Color || m == Mixed ? 4 : 0;
+      unsigned shadow = m == Color || m == Disabled ? 0 : 2;
+      bool expected = m == Color || m == Shadow;
+      REQUIRE(er11_address_schedule(s, color, shadow) == expected);
+      REQUIRE(nir_def_instr(uv)->block == (expected ? parent : child));
+      REQUIRE(nir_def_instr(addr)->block == (expected ? parent : child));
+      REQUIRE(nir_def_instr(tex)->block == child);
+      REQUIRE(!read || nir_def_instr(read)->block == child);
+      REQUIRE(!er11_address_schedule(s, color, shadow));
+      nir_validate_shader(s, "after address schedule");
+      ralloc_free(s);
+   }
+}
+
 static void check_budget(struct ir3_compiler *c)
 {
    for (unsigned samples=0;samples<=6;++samples) {
@@ -399,7 +456,7 @@ int main(int argc, char **argv)
       const auto *info=fd_dev_info_raw(&id);
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
-      if (argc==1) { check_budget(c); check_tail(c); }
+      if (argc==1) { check_budget(c); check_tail(c); check_address(c); }
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen) {

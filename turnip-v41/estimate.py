@@ -62,10 +62,10 @@ SCENARIOS = {
 # soft delay estimates included. No direct conversion of slots to clocks.
 # Each row stores (old, new) for slots, estimated stalls and max waves.
 EXPORT_AB = (
-    ((300, 232), (88, 76), (32, 32)),
-    ((301, 234), (77, 56), (32, 32)),
-    ((300, 232), (88, 76), (32, 32)),
-    ((274, 256), (85, 84), (32, 32)),
+    ((300, 211), (88, 75), (32, 32)),
+    ((301, 218), (77, 55), (32, 32)),
+    ((300, 211), (88, 75), (32, 32)),
+    ((274, 248), (85, 73), (32, 32)),
 )
 
 def work_fraction(inst, stalls, waves):
@@ -94,8 +94,8 @@ EXTRA_MS = (
 )
 EXTRA_AB = (
     ((147,132), (28,19), (32,32)),
-    ((206,154), (134,90), (32,32)),
-    ((134,97), (96,57), (32,32)),
+    ((206,124), (134,79), (32,32)),
+    ((134,85), (96,57), (32,32)),
 )
 # Debit increased preamble slots as if paid on every invocation.
 # No credit for preamble savings, better register use or smaller binaries.
