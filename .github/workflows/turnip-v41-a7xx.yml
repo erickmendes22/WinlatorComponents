@@ -43,6 +43,16 @@ jobs:
           git -C "$RUNNER_TEMP/v41" checkout --detach bd4d551b3bc41a97efe6f54c8314678f3ed32540
       - name: Test Mesa host code only
         run: bash turnip-v41/build.sh "$RUNNER_TEMP/v41" --host-tests
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('turnip-v41/dist/er11_ir3') != ''
+        with:
+          name: ER11-offline-IR3-linux
+          path: |
+            turnip-v41/dist/er11_ir3
+            turnip-v41/dist/ir3-export.txt
+            turnip-v41/dist/unorm.txt
+          if-no-files-found: error
+          retention-days: 7
   build:
     needs: [validate, host-tests]
     if: needs.validate.outputs.eligible == 'true'
