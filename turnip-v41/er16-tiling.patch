@@ -1,0 +1,82 @@
+--- a/src/freedreno/vulkan/tu_util.cc
++++ b/src/freedreno/vulkan/tu_util.cc
+@@ -17,6 +17,7 @@
+ #include "common/freedreno_rd_output.h"
+ #include "tu_device.h"
+ #include "tu_pass.h"
++#include "er16_tiling.h"
+ 
+ static const struct debug_control tu_debug_options[] = {
+    { "startup", TU_DEBUG_STARTUP },
+@@ -307,6 +308,14 @@
+       tile_count.width = DIV_ROUND_UP(fb->width, tile_size.width);
+       tile_count.height = DIV_ROUND_UP(fb->height, tile_size.height);
+ 
++      /* For ordinary rendering, an already worse bin count cannot win
++       * regardless of the eventual tile shape. Skip the extra height divide.
++       * FDM has a shape-dependent penalty, so leave that path unchanged.
++       */
++      if (!pass->has_fdm &&
++          tile_count.width * tile_count.height > best_tile_count)
++         continue;
++
+       /* Drop the height of the tile down to split tiles more evenly across the
+        * screen for a given tile count.
+        */
+@@ -514,8 +523,8 @@
+       vsc->binning_useful = false;
+ }
+ 
+-void
+-tu_framebuffer_init_tiling_config(struct tu_framebuffer *fb,
++static void
++tu_framebuffer_init_tiling_config_uncached(struct tu_framebuffer *fb,
+                                   const struct tu_device *device,
+                                   const struct tu_render_pass *pass)
+ {
+@@ -545,6 +554,45 @@
+    fb->initd_divisor = 1;
+ }
+ 
++/* For a single layer without FDM or debug binning, all base GMEM/VSC
++ * configuration depends only on the following integer inputs. Dynamic
++ * rendering repeatedly initializes the same layouts; reuse exact results.
++ * Divisor layouts remain lazily initialized by the existing code.
++ */
++void
++tu_framebuffer_init_tiling_config(struct tu_framebuffer *fb,
++                                  const struct tu_device *device,
++                                  const struct tu_render_pass *pass)
++{
++   const auto *info = device->physical_device->info;
++   if (info->chip != A8XX || pass->has_fdm || fb->layers != 1 ||
++       pass->num_views > 1 || fb->max_tile_w_constraint != UINT32_MAX ||
++       fb->max_tile_h_constraint != UINT32_MAX ||
++       tu_debug_notifier || TU_DEBUG(FORCEBIN) || TU_DEBUG(NOBIN) ||
++       fb->width < 256 || !fb->height ||
++       (!pass->gmem_pixels[0] && !pass->gmem_pixels[1])) {
++      tu_framebuffer_init_tiling_config_uncached(fb, device, pass);
++      return;
++   }
++
++   static_assert(TU_GMEM_LAYOUT_COUNT == 2);
++   const er16::TileKey key{
++      fb->width, fb->height, pass->gmem_pixels[0], pass->gmem_pixels[1],
++      pass->tile_align_w, info->tile_align_h, info->tile_max_w, info->tile_max_h,
++      info->num_vsc_pipes,
++   };
++   static thread_local er16::TileCache<tu_tiling_config, TU_GMEM_LAYOUT_COUNT> cache;
++   if (cache.get(key, fb->tiling)) {
++      fb->initd_divisor = 1;
++      return;
++   }
++   tu_framebuffer_init_tiling_config_uncached(fb, device, pass);
++   // Runtime debug flags can be changed while developing. Avoid filling the
++   // normal-mode cache if a debug setting became active during calculation.
++   if (!TU_DEBUG(FORCEBIN) && !TU_DEBUG(NOBIN))
++      cache.put(key, fb->tiling);
++}
++
+ const struct tu_tiling_config *
+ tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
+                                  const struct tu_device *device,
