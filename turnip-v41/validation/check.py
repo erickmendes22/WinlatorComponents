@@ -56,6 +56,21 @@ class Metrics(unittest.TestCase):
                          'more_slots_plus_wait','fewer_waves','more_spill')], [2,1,1,2,1,1,1])
         self.assertEqual(x['slots'],[300,289])
 
+    def test_decorations(self):
+        import struct
+        from audit_io import inspect
+        def op(code, *args):
+            return [((len(args)+1)<<16) | code, *args]
+        words = ([0x07230203,0,0,8,0] + op(71,1,11,18) + op(71,2,11,22)
+                 + op(71,3,30,4) + op(71,4,17) + op(59,5,1,1) + op(59,5,2,3)
+                 + op(59,5,3,3) + op(59,5,4,1) + op(5380))
+        flags = inspect(struct.pack('<%dI' % len(words), *words))
+        for key in ('sample_id','sample_qualifiers','frag_depth','color_locations',
+                    'mrt_3_or_4','discard_ops'):
+            self.assertEqual(flags[key], 1)
+        with self.assertRaises(ValueError):
+            inspect(struct.pack('<6I',0x07230203,0,0,8,0,0))
+
     def test_parser(self):
         from replay import inputs, GBUFFER, SUFFIX
         import tempfile

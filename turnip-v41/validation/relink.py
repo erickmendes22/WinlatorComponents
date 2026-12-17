@@ -33,7 +33,14 @@ def main():
         flags += ['-O2', '-ffunction-sections', '-fdata-sections']
         def run(cmd):
             subprocess.run(cmd, cwd=out, check=True)
-        run(['g++', '-std=c++17', '-I'+str(ROOT), '-c', ROOT/'test_er11_ir3.cpp',
+        # Instrument the test copy only. Leave the production input digest intact.
+        src = (ROOT/'test_er11_ir3.cpp').read_text()
+        anchor = '#include "er6_nir.h"'
+        if src.count(anchor) != 1 or src.count('er6_center_fs(') != 2:
+            p.error('review the fixture before instrumenting it')
+        src = src.replace(anchor, anchor+'\n#include "validation/check_center.h"')
+        (out/'checked.cpp').write_text(src.replace('er6_center_fs(', 'checked_center_fs('))
+        run(['g++', '-std=c++17', '-I'+str(ROOT), '-c', 'checked.cpp',
              '-o', 'test.o', *flags])
         # Never depend on archive search order to choose the baseline.
         run(['ar', 'd', 'host.a', 'ir3_nir.c.o'])

@@ -65,3 +65,18 @@ reference. The previous 88-pair count and 78674 VS baseline could not be
 reproduced. The replay gives 78660 VS slots before and 78142 after.
 Differences in the old local reference cannot be attributed without its
 original binaries and per-case output. The seven FS model inputs agree.
+
+## Inspecting 1x sampling and color output claims
+
+Run `python3 -B "$V/audit_io.py" /path/to/cache.zip /tmp/replay/pairs.csv`.
+This inspects direct SPIR-V decorations only. Unsupported grouped and member
+IO layouts stop the test. For this snapshot 138 G-buffer and 50 D16 pairs
+declare SampleId. The local relink checks the NIR immediately after the
+1x pass and aborts if any sample input qualifier, ID, position or sample
+interpolator remains. This checks the specialized fixture. It cannot tell
+how often the real pipeline selects that specialization.
+
+All 252 G-buffer pairs omit locations 3 and 4. Both fixtures produce three
+fragment exports per pair. All 50 D16 pairs have a kill chain and no color
+declaration. One declares FragDepth and needs that export. Never remove
+a depth output or a coverage test merely because a pass lacks color.
