@@ -1,6 +1,14 @@
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -19,6 +19,7 @@
+@@ -11,6 +11,7 @@
+ #include "util/u_math.h"
+
+ #include "ir3_compiler.h"
++#include "er13_hints.h"
+ #include "ir3_nir.h"
+ #include "er11_reads.h"
+ #include "er11_exports.h"
+@@ -19,6 +20,7 @@
 
  #include "nir_builtin_builder.h"
  #include "er11_address.h"
@@ -8,7 +16,7 @@
 
  /* For use by binning_pass shaders, where const_state is const, but expected
   * to be already set up when we compiled the corresponding non-binning variant
-@@ -1893,6 +1894,19 @@
+@@ -1893,6 +1895,19 @@
        OPT(s, er11_address_schedule, so->shader_options.cutout_samples,
            so->shader_options.shadow_samples);
 
@@ -30,7 +38,15 @@
        nir_log_shaderi(s);
 --- a/src/freedreno/ir3/ir3_postsched.c
 +++ b/src/freedreno/ir3/ir3_postsched.c
-@@ -240,7 +240,8 @@
+@@ -11,6 +11,7 @@
+
+ #include "ir3.h"
+ #include "ir3_compiler.h"
++#include "er13_hints.h"
+ #include "ir3_context.h"
+
+ #if MESA_DEBUG
+@@ -240,7 +241,8 @@
        /* In split cutouts, issuing every barycentric first can leave
         * texture dependencies idle. Keep the normal priority for all
         * other shaders. The general ready list still includes inputs. */
@@ -40,7 +56,7 @@
           break;
        if (!is_input(n->instr))
           continue;
-@@ -281,9 +282,6 @@
+@@ -281,9 +283,6 @@
        return chosen->instr;
     }
 
@@ -50,7 +66,7 @@
     /* Next prioritize expensive instructions: */
     foreach_sched_node (n, &ctx->dag->heads) {
        unsigned d = node_delay_soft(ctx, n);
-@@ -291,8 +289,14 @@
+@@ -291,8 +290,14 @@
        if (d > 0)
           continue;
 
@@ -68,7 +84,15 @@
 
 --- a/src/freedreno/ir3/ir3_sched.c
 +++ b/src/freedreno/ir3/ir3_sched.c
-@@ -75,6 +75,7 @@
+@@ -11,6 +11,7 @@
+
+ #include "ir3.h"
+ #include "ir3_compiler.h"
++#include "er13_hints.h"
+
+ #if MESA_DEBUG
+ #define SCHED_DEBUG (ir3_shader_debug & IR3_DBG_SCHEDMSGS)
+@@ -75,6 +76,7 @@
     struct ir3 *ir;
     struct ir3_compiler *compiler;
     bool cutout;
@@ -76,7 +100,7 @@
     struct ir3_block *block; /* the current block */
     struct dag *dag;
 
-@@ -808,7 +809,9 @@
+@@ -808,7 +810,9 @@
        int live = live_effect(n->instr);
        /* Let one scalar become live to unlock independent arithmetic
         * while the selected cutout waits for a texture result. */
@@ -87,7 +111,7 @@
           continue;
 
        if (!check_instr(ctx, notes, n->instr))
-@@ -1363,6 +1366,7 @@
+@@ -1363,6 +1367,7 @@
     ctx->ir = ir;
     ctx->compiler = ir->compiler;
     ctx->cutout = cutout_samples >= 3;
@@ -95,17 +119,3 @@
 
     foreach_block (block, &ir->block_list) {
        foreach_instr (instr, &block->instr_list) {
---- a/src/freedreno/ir3/ir3_shader.h
-+++ b/src/freedreno/ir3/ir3_shader.h
-@@ -624,6 +624,11 @@
-    bool fragdata_dynamic_remap;
-    /* Zero keeps the original scheduler for every other shader. */
-    uint8_t cutout_samples;
-+   /* Late per-variant hints. Turnip initially supplies 2..4 for color
-+    * and 1..3 for depth, or zero for an unselected shader. */
-+#define ER13_SUNK_INPUTS 1
-+#define ER13_VECTOR_CHAIN 5
-+#define ER13_SHADOW_BOOL 4
-    /* Zero unless the driver selected a compact depth-only cutout. */
-    uint8_t shadow_samples;
- };
