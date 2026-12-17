@@ -96,3 +96,72 @@ er11_saturate_exports(nir_shader *s)
       NIR_PASS(_, s, nir_opt_dce);
    return n;
 }
+
+// Restrict extra work to compact cutouts. Long texture chains can lose
+// latency-hiding arithmetic when the sanitizers are removed. Four or more
+// samples require a repeated binding and an opportunity for value numbering.
+static inline bool
+er11_cutout_budget(nir_shader *s, bool late, bool &repeat)
+{
+   repeat = false;
+   if (s->info.stage != MESA_SHADER_FRAGMENT || !s->info.fs.uses_discard ||
+       s->info.fs.uses_fbfetch_output || s->info.fs.color_is_dual_source ||
+       s->info.writes_memory || s->info.io_lowered != late)
+      return false;
+   unsigned alu = 0, samples = 0;
+   nir_variable *bindings[5] = {};
+   nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
+      nir_foreach_instr(ins, block) {
+         if (ins->type == nir_instr_type_alu && ++alu > 256)
+            return false;
+         if (ins->type != nir_instr_type_tex)
+            continue;
+         auto *tex = nir_instr_as_tex(ins);
+         if (samples >= (late ? 3u : 5u) || tex->op != nir_texop_tex ||
+             tex->texture_non_uniform || tex->sampler_non_uniform)
+            return false;
+         if (!late) {
+            int idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
+            if (idx < 0)
+               return false;
+            auto *d = nir_src_as_deref(tex->src[idx].src);
+            if (!d || d->deref_type != nir_deref_type_var)
+               return false;
+            for (unsigned j=0; j<samples; ++j)
+               repeat |= bindings[j] == d->var;
+            bindings[samples] = d->var;
+         }
+         ++samples;
+      }
+   }
+   return samples && (samples <= 3 || repeat);
+}
+
+static inline unsigned
+er11_opt_cutout(nir_shader *s)
+{
+   bool repeat;
+   if (!er11_cutout_budget(s, false, repeat))
+      return 0;
+   const unsigned n = er11_saturate_exports(s);
+   // GCM checks full instruction equality and the legal motion range.
+   // Sharing a binding alone is never a proof of equivalent samples.
+   if (n && repeat)
+      NIR_PASS(_, s, nir_opt_gcm, true);
+   return n;
+}
+
+static inline bool
+er11_select_cutout(nir_shader *s)
+{
+   bool unused;
+   if (!er11_cutout_budget(s, true, unused))
+      return false;
+   // After resource lowering and algebraic simplification some remaining
+   // short conditionals can be converted without allowing indirect loads,
+   // discards or barriers in the flattened control flow.
+   nir_opt_peephole_select_options options = {};
+   options.limit = 32;
+   options.expensive_alu_ok = true;
+   return nir_opt_peephole_select(s, &options);
+}

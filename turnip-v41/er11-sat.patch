@@ -1,3 +1,17 @@
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 132629e..584a8f1 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -180,5 +180,8 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
+              compiler->info->props.has_isam_v &&
+              er11_read_span(align_mul, align_offset, bit_size, num_components,
+-                            hole_size, low, high);
++                            hole_size, low, high) &&
++             // Fixed offsets compete with adjacent vec4 groups and may
++             // add a preamble load. Preserve the ER8 grouping for them.
++             !nir_src_is_const(low->src[1]) && !nir_src_is_const(high->src[1]);
+
+    unsigned byte_size = bit_size / 8;
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
 index e138ad2..4406488 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
@@ -17,7 +31,7 @@ index e138ad2..4406488 100644
           fs.force_sample_interp = false;
           const unsigned n = g.rp->color_attachment_count;
 diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
-index 9b94e7c..f4ab95f 100644
+index 9b94e7c..9cbaec2 100644
 --- a/src/freedreno/vulkan/tu_shader.cc
 +++ b/src/freedreno/vulkan/tu_shader.cc
 @@ -6,4 +6,5 @@
@@ -32,10 +46,17 @@ index 9b94e7c..f4ab95f 100644
 +   // Scalarization has removed dead read-modify-write chains. Run
 +   // before IO temporaries hide the per-channel selects under phis.
 +   if (stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
-+      er11_saturate_exports(nir);
++      er11_opt_cutout(nir);
 +
     nir_opt_peephole_select_options peephole_select_options = {
        .limit = 0,
+@@ -3810,4 +3816,6 @@ tu_shader_create(struct tu_device *dev,
+
+    ir3_finalize_nir(dev->compiler, &nir_options, nir);
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
++      NIR_PASS(_, nir, er11_select_cutout);
+
+    /* This has to happen after finalizing, so that we know the final bitsize
 diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
 index 4d599f8..405b5ea 100644
 --- a/src/freedreno/vulkan/tu_shader.h

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Offline IR3 A/B test. No device, shader files or renderer required.
-// Optional local SPIR-V input only measures the front-end pattern.
+// Optional local SPIR-V input uses a synthetic single-set resource layout.
+// Run only with trusted fragment modules. No cache is read or sent by CI.
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -11,15 +12,103 @@
 #include "er11_sat.h"
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"failed: %s at %d\n",#x,__LINE__); abort(); } } while (0)
 
-static unsigned count_alu(nir_shader *s)
+
+// Host-only fixture for set zero, single SSBOs and uncombined textures/samplers.
+struct test_layout {unsigned buffers; unsigned base;};
+static bool resources(nir_builder *b, nir_instr *ins, void *data)
 {
-   unsigned n = 0;
-   nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
-      nir_foreach_instr(i, block) {
-         if (i->type == nir_instr_type_alu) ++n;
+   auto l=*static_cast<test_layout*>(data);
+   b->cursor=nir_before_instr(ins);
+   if(ins->type==nir_instr_type_tex) {
+      auto *t=nir_instr_as_tex(ins);
+      for(unsigned j=0;j<t->num_srcs;++j) {
+         auto &src=t->src[j];
+         bool samp=src.src_type==nir_tex_src_sampler_deref;
+         if(!samp && src.src_type!=nir_tex_src_texture_deref) continue;
+         auto *d=nir_src_as_deref(src.src);
+         REQUIRE(d && d->deref_type==nir_deref_type_var && d->var->data.descriptor_set==0);
+         auto *v=d->var;
+         unsigned slot=l.buffers+v->data.binding;
+         auto *handle=nir_bindless_resource_ir3(b,32,nir_imm_int(b,slot),.desc_set=0,.access=ACCESS_CAN_SPECULATE);
+         nir_src_rewrite(&src.src,handle);
+         src.src_type=samp?nir_tex_src_sampler_handle:nir_tex_src_texture_handle;
       }
+      return true;
    }
-   return n;
+   if(ins->type!=nir_instr_type_intrinsic)return false;
+   auto *i=nir_instr_as_intrinsic(ins);
+   switch(i->intrinsic) {
+   case nir_intrinsic_vulkan_resource_index: {
+      REQUIRE(nir_intrinsic_desc_set(i)==0 && nir_src_is_const(i->src[0]) && nir_src_as_uint(i->src[0])==0);
+      auto *v=nir_vec3(b,nir_imm_int(b,0),nir_imm_int(b,2*nir_intrinsic_binding(i)),nir_imm_int(b,1));
+      nir_def_replace(&i->def,v);
+      return true;
+   }
+   case nir_intrinsic_load_vulkan_descriptor: {
+      auto *v=nir_vec3(b,nir_channel(b,i->src[0].ssa,0),nir_channel(b,i->src[0].ssa,1),nir_imm_int(b,0));
+      nir_def_replace(&i->def,v);
+      return true;
+   }
+   case nir_intrinsic_load_ssbo: {
+      auto *h=nir_bindless_resource_ir3(b,32,nir_channel(b,i->src[0].ssa,1),.desc_set=0,.access=ACCESS_CAN_SPECULATE);
+      nir_src_rewrite(&i->src[0],h);
+      REQUIRE(nir_intrinsic_access(i)&ACCESS_NON_WRITEABLE);
+      nir_intrinsic_set_access(i,gl_access_qualifier(nir_intrinsic_access(i)|ACCESS_CAN_SPECULATE));
+      return true;
+   }
+   case nir_intrinsic_load_push_constant: {
+      auto *x=nir_load_const_ir3(b,i->num_components,i->def.bit_size,nir_ushr_imm(b,i->src[0].ssa,2),.base=l.base+nir_intrinsic_base(i));
+      nir_def_replace(&i->def,x);
+      return true;
+   }
+   default:return false;
+   }
+}
+
+static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel)
+{
+   unsigned n=sel?er11_opt_cutout(fs):0;
+   nir_opt_peephole_select_options po = {};
+   po.discard_ok=true;
+   nir_opt_peephole_select(fs,&po);
+   unsigned buffers=0;
+   nir_foreach_variable_with_modes(var,fs,nir_var_mem_ssbo) buffers=std::max(buffers,unsigned(var->data.binding+1));
+   test_layout l={buffers,unsigned(c->shared_consts_base_offset*4)};
+   fs->info.num_ssbos=fs->info.num_ubos=0;
+   const nir_opt_access_options access_options={true};
+   nir_opt_access(fs,&access_options);
+   ir3_nir_lower_io_vars_to_temporaries(fs);
+   nir_lower_explicit_io(fs,nir_var_mem_push_const,nir_address_format_32bit_offset);
+   nir_lower_explicit_io(fs,nir_var_mem_ubo|nir_var_mem_ssbo,nir_address_format_vec2_index_32bit_offset);
+   nir_assign_io_var_locations(fs,nir_var_shader_in);
+   nir_assign_io_var_locations(fs,nir_var_shader_out);
+   nir_lower_mem_access_bit_sizes_options sizes = {};
+   sizes.callback=ir3_mem_access_size_align;
+   sizes.modes=nir_var_mem_push_const|nir_var_mem_ubo;
+   nir_lower_mem_access_bit_sizes(fs,&sizes);
+   ir3_nir_lower_io(fs);
+   er6_prune_fs(fs,24);
+   nir_opt_move_discards_to_top(fs);
+   nir_recompute_io_bases(fs,nir_var_shader_out);
+   nir_opt_constant_folding(fs);
+   nir_shader_instructions_pass(fs,resources,nir_metadata_control_flow,&l);
+   nir_opt_dce(fs);
+   nir_remove_dead_variables(fs,nir_var_mem_ssbo|nir_var_mem_ubo|nir_var_uniform|nir_var_mem_push_const,nullptr);
+   nir_shader_gather_info(fs,nir_shader_get_entrypoint(fs));
+   struct ir3_shader_options opt={};
+
+   ir3_finalize_nir(c,&opt.nir_options,fs);
+   if (sel) er11_select_cutout(fs);
+   nir_validate_shader(fs,"offline");
+   auto *shader=ir3_shader_from_nir(c,fs,&opt);
+   struct ir3_shader_key key={};
+   auto *v=ir3_shader_create_variant(shader,&key,false);
+   REQUIRE(v);
+   auto &i=v->info;
+   printf("sel=%u lanes=%u IR3=%u regs=%u waves=%u spill=%u nop=%u pre=%u ss=%u sy=%u ss_wait=%u sy_wait=%u kill=%u outputs=%u buffers=%u\n",
+      sel,n,i.instrs_count,i.max_reg+1,i.max_waves,i.stp_count+i.ldp_count,i.nops_count,i.preamble_instrs_count,i.ss,i.sy,i.sstall,i.systall,v->has_kill,v->outputs_count,buffers);
+   ralloc_free(v);
+   ir3_shader_destroy(shader);
 }
 
 static void probe(struct ir3_compiler *c, const char *path)
@@ -44,6 +133,10 @@ static void probe(struct ir3_compiler *c, const char *path)
    auto *s = spirv_to_nir(words.data(),words.size(),nullptr,MESA_SHADER_FRAGMENT,
                           "main",&opts,ir3_get_compiler_options(c));
    REQUIRE(s);
+   nir_lower_returns(s);
+   nir_inline_functions(s);
+   nir_opt_deref(s);
+   nir_remove_non_entrypoints(s);
    nir_lower_global_vars_to_local(s);
    nir_opt_copy_prop_vars(s);
    nir_opt_dce(s);
@@ -56,11 +149,10 @@ static void probe(struct ir3_compiler *c, const char *path)
    nir_lower_is_helper_invocation(s);
    struct ir3_optimize_options opt = {};
    ir3_optimize_loop(c,&opt,s);
-   unsigned before = count_alu(s);
-   unsigned matched = er11_saturate_exports(s);
-   nir_validate_shader(s,"SPIR-V export probe");
-   printf("local NIR only: lanes=%u ALU=%u->%u\n",matched,before,count_alu(s));
-   if (getenv("ER11_DUMP_NIR")) nir_print_shader(s,stderr);
+   // Only the export changes are toggled. Link against the original
+   // ir3_nir.c for a separate comparison to the full ER8 baseline.
+   for (unsigned k=0;k<2;++k)
+      measure(c,nir_shader_clone(nullptr,s),k);
    ralloc_free(s);
 }
 
@@ -140,6 +232,42 @@ static void synthetic(struct ir3_compiler *c, const char *model, unsigned mode)
    REQUIRE(instr[1]<instr[0] && waves[1]>=waves[0] && spill[1]<=spill[0]);
 }
 
+
+static void check_budget(struct ir3_compiler *c)
+{
+   for (unsigned samples=0;samples<=6;++samples) {
+      for (unsigned repeated=0;repeated<2;++repeated) {
+         auto b=nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                               ir3_get_compiler_options(c),"budget");
+         auto *s=b.shader;
+         auto *coord=nir_trim_vector(&b,nir_load_frag_coord(&b),2);
+         auto *type=glsl_texture_type(GLSL_SAMPLER_DIM_2D,false,GLSL_TYPE_FLOAT);
+         auto *first=nir_variable_create(s,nir_var_uniform,type,"first");
+         for (unsigned k=0;k<samples;++k) {
+            auto *var=(k==0 || repeated)?first:nir_variable_create(s,nir_var_uniform,type,"other");
+            nir_tex_builder args={};
+            args.coord=coord;
+            args.texture_deref=nir_build_deref_var(&b,var);
+            args.dim=GLSL_SAMPLER_DIM_2D;
+            args.dest_type=nir_type_float32;
+            nir_build_tex_struct(&b,nir_texop_tex,args);
+         }
+         bool repeat=false;
+         REQUIRE(!er11_cutout_budget(s,false,repeat));
+         s->info.fs.uses_discard=true;
+         REQUIRE(er11_cutout_budget(s,false,repeat)==
+                 (samples>0 && samples<=5 && (samples<=3 || repeated)));
+         s->info.writes_memory=true;
+         REQUIRE(!er11_cutout_budget(s,false,repeat));
+         s->info.writes_memory=false;
+         for (unsigned i=0;i<257;++i)
+            coord=nir_fadd_imm(&b,coord,0.25f);
+         REQUIRE(!er11_cutout_budget(s,false,repeat));
+         ralloc_free(s);
+      }
+   }
+}
+
 int main(int argc, char **argv)
 {
    setbuf(stdout,nullptr);
@@ -149,9 +277,17 @@ int main(int argc, char **argv)
       id.chip_id=gen?0xffff44050A31ull:0x44050001ull;
       struct ir3_compiler_options opts={};
       opts.disable_cache=true;
+      opts.push_ubo_with_preamble=true;
+      opts.bindless_fb_read_descriptor=-1;
+      opts.bindless_fb_read_slot=-1;
+      opts.storage_16bit=true;
+      opts.storage_8bit=true;
+      opts.shared_push_consts=true;
+      opts.lower_draw_id=true;
       const auto *info=fd_dev_info_raw(&id);
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
+      if (argc==1) check_budget(c);
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen)

@@ -42,16 +42,52 @@ class Assumptions(NamedTuple):
     hdr_eligible: float
     hdr_saved: float
     compute_saved: float
+    export_exposed: float
 
 # Sensitivity assumptions, not confidence intervals. Runs 30/31 on x86-64
 # saved 3.471/3.426 ns per pair. Use half the lower result for the base case.
 # Unknown hit rates can be zero. No credit for shader precision, VRS, KGSL,
 # driver timestamps or savings in packet words without a timing model.
 SCENARIOS = {
-    'low': Assumptions(0,0,0,30,0,0,0,0,0,0),
-    'central': Assumptions(.5,1.713,.5,20,.5,.25,.10,.25,.15,.02),
-    'high': Assumptions(.75,3.471,.85,10,.8,.75,.25,.75,.40,.06)
+    'low': Assumptions(0,0,0,30,0,0,0,0,0,0,0),
+    'central': Assumptions(.5,1.713,.5,20,.5,.25,.10,.25,.15,.02,.50),
+    'high': Assumptions(.75,3.471,.85,10,.8,.75,.25,.75,.40,.06,1.)
 }
+
+# Matched A840 local offline fixture. Columns correspond to LABEL_MS.
+# IR3 instruction slots include inserted NOPs. To avoid credit for code
+# scheduled into more stalls, cap each gain by the variant with the IR3
+# soft delay estimates included. No direct conversion of slots to clocks.
+# Each row stores (old, new) for slots, estimated stalls and max waves.
+EXPORT_AB = (
+    ((311, 266), (107, 85), (32, 32)),
+    ((300, 252), (99, 66), (32, 32)),
+    ((311, 266), (107, 85), (32, 32)),
+    ((272, 266), (94, 91), (32, 32)),
+)
+
+def work_fraction(inst, stalls, waves):
+    a,b=inst
+    if waves[1]<waves[0]:
+        return 0.
+    return max(0., min(1-b/a, 1-(b+stalls[1])/(a+stalls[0])))
+
+REDUCTIONS = tuple(work_fraction(*row) for row in EXPORT_AB)
+
+# Per-label shares of the same G-buffer windows, identical column order
+# as the local A840 experiment. Keep shader binaries and cache metadata local.
+LABEL_MS = (
+    (1.413,1.838,1.671,.436), (1.592,1.658,1.482,.415),
+    (1.519,1.587,1.398,.472), (1.575,1.496,1.439,.445),
+)
+
+# Count reduced work separately from any CPU or inter-submit benefit.
+# A sensitivity model only. The same exposure applies across all windows.
+def export_work(w):
+    labels = LABEL_MS[BASE.index(w)]
+    if len(labels) != len(REDUCTIONS) or not math.isclose(sum(labels),w.demote_labels):
+        raise ValueError('unmatched G-buffer workload')
+    return sum(t*r for t,r in zip(labels,REDUCTIONS))
 
 def project(w, a):
     paired = w.writes * a.ssbo_share * a.ns_per_pair_saved / 1e6
@@ -62,10 +98,13 @@ def project(w, a):
     lrz = max(0., w.gbuffer - w.demote_labels) * a.lrz_eligible * a.lrz_saved
     hdr = w.hdr * a.hdr_eligible * a.hdr_saved
     compute = w.compute * a.compute_saved
-    saved = idle + lrz + hdr + compute
+    exports = export_work(w) * a.export_exposed
+    active = lrz + hdr + compute + exports
+    saved = idle + active
     # Display FPS and sampled GPU interval have different clocks. Project
     # them separately. No addition of nested CPU waits to GPU time.
     return dict(cpu_raw=cpu, gap=idle, lrz=lrz, hdr=hdr, compute=compute,
+                exports=exports, gpu_active_saved_ms=active,
                 saved_ms=saved, interval_ms=w.interval-saved,
                 display_ms=1000/w.fps-saved, ordered_ms=w.ordered, submit_us=w.submit)
 
@@ -75,9 +114,12 @@ def summary(rows):
     return result
 
 def meets(rows):
+    if not isinstance(rows, list) or not all(isinstance(r,dict) for r in rows):
+        return False
     return len(rows)==len(BASE) and all(
-        all(type(r[k]) in (int,float) and math.isfinite(r[k]) and r[k]>=0
-            for k in ('display_ms','interval_ms','ordered_ms','submit_us'))
+        all(type(r.get(k)) in (int,float) and math.isfinite(r[k]) and r[k]>=0
+            for k in ('display_ms','interval_ms','ordered_ms','submit_us','gpu_active_saved_ms','cpu_raw'))
+        and r['gpu_active_saved_ms']>=1 and r['cpu_raw']>0
         and 0<r['display_ms']<=1000/60 and 0<r['interval_ms']<=16.67
         and r['ordered_ms']<.30 and 0<r['submit_us']<90 for r in rows)
 
