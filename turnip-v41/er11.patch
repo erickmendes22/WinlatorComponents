@@ -1,0 +1,373 @@
+diff --git a/src/freedreno/ir3/ir3_postsched.c b/src/freedreno/ir3/ir3_postsched.c
+index 4c7863d..b039b48 100644
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -268,6 +268,25 @@ choose_instr(struct ir3_postsched_ctx *ctx)
+       return chosen->instr;
+    }
+ 
++   /* Optional FS trial. Keep the dependency graph, input and discard
++    * priorities. For other ready instructions favor the longest critical
++    * path even when an independent SFU could be issued immediately. When
++    * all candidates stall, minimize the estimated wait before breaking ties.
++    */
++   if (ctx->v->key.er11_latency) {
++      unsigned best = ~0u;
++      foreach_sched_node (n, &ctx->dag->heads) {
++         unsigned delay = node_delay_soft(ctx, n);
++         if (!chosen || delay < best ||
++             (delay == best && n->max_delay > chosen->max_delay)) {
++            best = delay;
++            chosen = n;
++         }
++      }
++      if (chosen)
++         return chosen->instr;
++   }
++
+    /* Next prioritize expensive instructions: */
+    foreach_sched_node (n, &ctx->dag->heads) {
+       unsigned d = node_delay_soft(ctx, n);
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index cfe5dc2..cf5a0af 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -425,6 +425,7 @@ struct ir3_shader_key {
+           * SYSTEM_VALUE_VIEW_INDEX sysval.
+           */
+          unsigned sw_multiview : 1;
++         unsigned er11_latency : 1;
+       };
+       uint32_t global;
+    };
+diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
+new file mode 100644
+index 0000000..233950b
+--- /dev/null
++++ b/src/freedreno/vulkan/er11.h
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <stdint.h>
++#include <string.h>
++
++// Format exactly the two type-4 packets for an A8xx graphics set.
++// Addresses, including the descriptor size bits, are always current.
++static inline void
++er11_set0(uint32_t *dst, uint32_t base, uint64_t address, uint32_t invalidate)
++{
++   dst[0] = base;
++   dst[1] = uint32_t(address);
++   dst[2] = uint32_t(address >> 32);
++   dst[3] = invalidate;
++   dst[4] = 1;
++}
++
++static inline void
++er11_shared(uint32_t *dst, uint32_t header, const uint32_t *data, unsigned n)
++{
++   dst[0] = header;
++   memcpy(dst + 1, data, n * sizeof(uint32_t));
++}
++
++// One immutable allocation in this recording only. Reset with tu_cmd_state.
++// The entire exposed payload and length must agree, even across CS changes.
++struct er11_params {
++   uint64_t iova;
++   uint32_t count;
++   uint32_t words[16];
++};
++
++static inline bool
++er11_match(const er11_params &entry, const void *data, unsigned n)
++{
++   return n && n <= 16 && entry.count == n &&
++          !memcmp(entry.words, data, n * sizeof(uint32_t));
++}
++
++static inline void
++er11_remember(er11_params &entry, const void *data, unsigned n, uint64_t iova)
++{
++   if (!n || n > 16)
++      return;
++   memcpy(entry.words, data, n * sizeof(uint32_t));
++   entry.count = n;
++   entry.iova = iova;
++}
+diff --git a/src/freedreno/vulkan/er11_ir3.h b/src/freedreno/vulkan/er11_ir3.h
+new file mode 100644
+index 0000000..85e59a9
+--- /dev/null
++++ b/src/freedreno/vulkan/er11_ir3.h
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <cstdio>
++#include "ir3/ir3_compiler.h"
++#include "ir3/ir3_nir.h"
++
++// Compare two final binaries from exactly the same NIR and pre-RA path.
++// These are static counters, not hardware timings.
++static inline bool
++er11_better(const ir3_shader_variant *base, const ir3_shader_variant *trial)
++{
++   const auto &a = base->info;
++   const auto &b = trial->info;
++   if (ir3_exceeds_safe_constlen(trial) || base->constlen != trial->constlen ||
++       base->has_kill != trial->has_kill || base->sample_shading != trial->sample_shading ||
++       base->outputs_count != trial->outputs_count || b.max_waves < a.max_waves ||
++       b.max_reg > a.max_reg || b.max_half_reg > a.max_half_reg ||
++       b.double_threadsize != a.double_threadsize || b.subgroup_size != a.subgroup_size ||
++       b.stp_count > a.stp_count || b.ldp_count > a.ldp_count ||
++       b.instrs_count > a.instrs_count || b.preamble_instrs_count > a.preamble_instrs_count ||
++       b.size > a.size || b.last_helper > a.last_helper || b.last_baryf > a.last_baryf ||
++       b.ss > a.ss || b.sy > a.sy || b.nops_count > a.nops_count ||
++       b.sstall > a.sstall || b.systall > a.systall)
++      return false;
++   return b.nops_count < a.nops_count || b.instrs_count < a.instrs_count ||
++          b.sstall + b.systall + 2 <= a.sstall + a.systall;
++}
++
++static inline const ir3_shader_variant *
++er11_choose(const ir3_shader_variant *base, struct ir3_shader *shader,
++            const ir3_shader_key *key, bool verbose)
++{
++   if (!base || ir3_exceeds_safe_constlen(base))
++      return base;
++   const auto &a = base->info;
++   if (!verbose && (a.instrs_count < 64 ||
++                    !(a.nops_count || a.sstall || a.systall)))
++      return base;
++   auto alt = *key;
++   alt.er11_latency = true;
++   auto *trial = ir3_shader_create_variant(shader, &alt, false);
++   if (!trial)
++      return base;
++   const auto &b = trial->info;
++   const bool use = er11_better(base, trial);
++   static thread_local unsigned tried, wins;
++   ++tried;
++   wins += use;
++   if (verbose || tried <= 4 || (use && wins <= 8) || !(tried & 63))
++      fprintf(stderr, "ER11 IR3 use=%u wins=%u/%u inst=%u/%u nops=%u/%u "
++              "ss-stall=%u/%u sy-stall=%u/%u waves=%d/%d\n",
++              unsigned(use), wins, tried, a.instrs_count, b.instrs_count,
++              a.nops_count, b.nops_count, a.sstall, b.sstall, a.systall, b.systall,
++              int(a.max_waves), int(b.max_waves));
++   if (use) {
++      ralloc_free(const_cast<ir3_shader_variant *>(base));
++      return trial;
++   }
++   ralloc_free(trial);
++   return base;
++}
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 5f0d4ec..9a6b515 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4943,6 +4943,27 @@ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+    struct tu_cs *cs, state_cs;
+ 
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
++      if (CHIP == A8XX && descriptors_state->max_sets_bound == 1 &&
++          !descriptors_state->max_dynamic_offset_size) {
++         tu_cs_memory mem;
++         VkResult result = tu_cs_alloc(&cmd->sub_cs, 5, 1, &mem);
++         if (result != VK_SUCCESS) {
++            vk_command_buffer_set_error(&cmd->vk, result);
++            return;
++         }
++         er11_set0(mem.map,
++                   pm4_pkt4_hdr(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<CHIP>(0, {}).reg, 2),
++                   descriptors_state->set_iova[0],
++                   pm4_pkt4_hdr(A6XX_SP_GFX_BINDLESS_INVALIDATE(.dword = 1).reg, 1));
++         cmd->state.desc_sets = {mem.iova, 5, mem.writeable};
++         cmd->state.er11_sets++;
++         if (!batch_sets && !(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
++            tu_cs_emit_pkt7(&cmd->draw_cs, CP_SET_DRAW_STATE, 3);
++            tu_cs_emit_draw_state(&cmd->draw_cs, TU_DRAW_STATE_DESC_SETS,
++                                  cmd->state.desc_sets);
++         }
++         return;
++      }
+       unsigned bindless_pkt_size = descriptors_state->max_sets_bound ?
+          1 + 2 * descriptors_state->max_sets_bound :
+          0;
+@@ -5718,6 +5739,15 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
+    if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
+       if (CHIP == A8XX) {
+          static thread_local uint64_t buffers, plans, fast_binds, loads;
++         static thread_local uint64_t sets, shared, inlined, reused;
++         sets += cmd_buffer->state.er11_sets;
++         shared += cmd_buffer->state.er11_simple;
++         inlined += cmd_buffer->state.er11_inline;
++         reused += cmd_buffer->state.er11_reused;
++         if ((buffers & 1023) == 0)
++            fprintf(stderr, "ER11 cmd set0=%" PRIu64 " shared=%" PRIu64
++                    " inline-cs=%" PRIu64 " reused-params=%" PRIu64 "\n",
++                    sets, shared, inlined, reused);
+          plans += cmd_buffer->state.er8_plans;
+          fast_binds += cmd_buffer->state.er8_binds;
+          loads += cmd_buffer->state.er8_load_skips;
+@@ -8047,7 +8077,7 @@ tu6_user_consts_size(const struct tu_const_state *const_state,
+       assert(num_units > 0);
+    }
+ 
+-   if (ldgk) {
++   if (ldgk && const_state->num_inline_ubos) {
+       dwords += 6 + (2 * const_state->num_inline_ubos + 4);
+    } else {
+       dwords += 8 * const_state->num_inline_ubos;
+@@ -8397,6 +8427,23 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
+       compute ? &cmd->state.shaders[MESA_SHADER_COMPUTE]->const_state.push_consts :
+       &cmd->state.program->shared_consts;
+ 
++   if (CHIP == A8XX && !compute && cmd->state.program->er11_shared_only &&
++       shared_consts->type == IR3_PUSH_CONSTS_SHARED_PREAMBLE &&
++       shared_consts->dwords && shared_consts->dwords < 127) {
++      const unsigned n = shared_consts->dwords;
++      tu_cs_memory mem;
++      VkResult result = tu_cs_alloc(&cmd->sub_cs, n + 1, 1, &mem);
++      if (result != VK_SUCCESS) {
++         vk_command_buffer_set_error(&cmd->vk, result);
++         return {};
++      }
++      const unsigned reg = SP_SHARED_CONSTANT_GFX_REG(CHIP, shared_consts->lo_dwords).reg;
++      er11_shared(mem.map, pm4_pkt4_hdr(reg, n),
++                  cmd->push_constants + shared_consts->lo_dwords, n);
++      cmd->state.er11_simple++;
++      return {mem.iova, uint16_t(n + 1), mem.writeable};
++   }
++
+    dwords = tu6_const_size(cmd, shared_consts, compute);
+ 
+    if (dwords == 0)
+@@ -10291,15 +10338,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+ 
+          assert(num_consts <= dword_sizeof(driver_params));
+ 
+-         struct tu_cs_memory consts;
+-         uint32_t consts_vec4 = DIV_ROUND_UP(num_consts, 4);
+-         VkResult result = tu_cs_alloc(&cmd->sub_cs, consts_vec4, 4, &consts);
+-         if (result != VK_SUCCESS) {
+-            vk_command_buffer_set_error(&cmd->vk, result);
+-            return;
++         auto &last = cmd->state.er11_last;
++         if (CHIP == A8XX && er11_match(last, &driver_params, num_consts)) {
++            iova = last.iova;
++            cmd->state.er11_reused++;
++         } else {
++            struct tu_cs_memory consts;
++            uint32_t consts_vec4 = DIV_ROUND_UP(num_consts, 4);
++            VkResult result = tu_cs_alloc(&cmd->sub_cs, consts_vec4, 4, &consts);
++            if (result != VK_SUCCESS) {
++               vk_command_buffer_set_error(&cmd->vk, result);
++               return;
++            }
++            memcpy(consts.map, &driver_params, num_consts * sizeof(uint32_t));
++            iova = consts.iova;
++            if (CHIP == A8XX)
++               er11_remember(last, &driver_params, num_consts, iova);
+          }
+-         memcpy(consts.map, &driver_params, num_consts * sizeof(uint32_t));
+-         iova = consts.iova;
+       } else if (direct_indirect_load) {
+          iova = info->indirect;
+       } else {
+@@ -10512,8 +10567,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+     */
+    tu_emit_cache_flush<CHIP>(cmd);
+ 
+-   /* note: no reason to have this in a separate IB */
+-   tu_cs_emit_state_ib(cs, tu_emit_consts<CHIP>(cmd, true));
++   // Direct CS constants have no embedded addresses. Emit at the same
++   // point after the flush, avoiding a separate IB and its four dwords.
++   const auto &constants = shader->const_state;
++   if (CHIP == A8XX && !info->indirect && !constants.num_inline_ubos &&
++       !constants.num_bindless_base_addresses) {
++      tu_emit_cs_consts<CHIP>(
++         cmd, cs, shader, tu_get_descriptors_state(cmd, VK_PIPELINE_BIND_POINT_COMPUTE));
++      if (constants.push_consts.dwords)
++         cmd->state.er11_inline++;
++   } else {
++      tu_cs_emit_state_ib(cs, tu_emit_consts<CHIP>(cmd, true));
++   }
+ 
+    tu_emit_compute_driver_params<CHIP>(cmd, cs, shader, info);
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 5e9c9c2..cd29f4c 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -11,6 +11,7 @@
+ #define TU_CMD_BUFFER_H
+ 
+ #include "tu_common.h"
++#include "er11.h"
+ 
+ #include "tu_cs.h"
+ #include "tu_descriptor_set.h"
+@@ -625,6 +626,8 @@ struct tu_cmd_state
+    bool compute_program_stale;
+    tu_a7xx_bind_key a7xx_bind;
+    tu_a7xx_r5_stats a7xx_stats;
++   er11_params er11_last;
++   uint32_t er11_sets, er11_simple, er11_inline, er11_reused;
+    bool er8_load_disabled;
+    uint32_t er8_plans, er8_binds, er8_load_skips;
+ 
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index a0b8021..e7c3ece 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2467,6 +2467,15 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+          prog->uses_ray_intersection = true;
+    }
+ 
++   // Inspect exactly the final linkages used for graphics emission.
++   prog->er11_shared_only = CHIP == A8XX;
++   for (unsigned i = MESA_SHADER_VERTEX; i <= MESA_SHADER_FRAGMENT; ++i) {
++      const auto &s = prog->link[i].tu_const_state;
++      if (s.num_inline_ubos || s.num_bindless_base_addresses ||
++          s.push_consts.type == IR3_PUSH_CONSTS_PER_STAGE)
++         prog->er11_shared_only = false;
++   }
++
+    unsigned dynamic_descriptor_offset = 0;
+    for (unsigned i = 0; i < MAX_SETS; i++) {
+       prog->dynamic_descriptor_offsets[i] = dynamic_descriptor_offset;
+diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
+index df923be..ce8b090 100644
+--- a/src/freedreno/vulkan/tu_pipeline.h
++++ b/src/freedreno/vulkan/tu_pipeline.h
+@@ -118,6 +118,7 @@ struct tu_program_state
+        * consts, so the consts have to be re-emitted when sets change.
+        */
+       bool uses_bindless_base_addrs;
++      bool er11_shared_only;
+ 
+       /* With FDM, we control the fragment area by overriding the viewport and
+        * scsissor. In order to have different areas for different views, we
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 9b94e7c..d07cc90 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -5,6 +5,7 @@
+ 
+ #include "tu_shader.h"
+ #include "er6_nir.h"
++#include "er11_ir3.h"
+ 
+ #include <initializer_list>
+ 
+@@ -3847,6 +3848,10 @@ tu_shader_create(struct tu_device *dev,
+    shader->variant =
+       ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);
+ 
++   if (key->er6_single && !executable_info && shader->variant &&
++       shader->variant->type == MESA_SHADER_FRAGMENT)
++      shader->variant = er11_choose(shader->variant, ir3_shader, ir3_key, false);
++
+    if (ir3_exceeds_safe_constlen(shader->variant)) {
+       struct ir3_shader_key safe_constlen_key = *ir3_key;
+       safe_constlen_key.safe_constlen = true;

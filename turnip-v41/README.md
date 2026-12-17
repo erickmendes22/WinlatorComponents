@@ -1,41 +1,63 @@
-# Turnip V41 Elden Ring ER10
+# Turnip V41 Elden Ring ER11
 
-Android A8xx build on top of ER9 (6f2a6a8), pinned Mesa da3f9ea.
-Use the two-file install ZIP. The separate source artifact contains
-the base archive, combined Mesa diff, recipe, tests and checksums.
+Reconstructed from ER8 build 23 (0bc216af9ac2846bd6b539c310a0cfee1edee306).
+The recipe checks SHA-256 of the ER8 inputs before applying er11.patch.
+ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 
-## ER10 decisions
+* A8xx directly packs the five graphics set-zero dwords including invalidation.
+  Simple shared constants use the final linked pipeline classification.
+* Direct dispatches with no embedded descriptor data emit constants in the
+  main command stream. Identical CS driver parameters within one recording
+  share an immutable upload. Every load packet and barrier is retained.
+* Eligible single-sample fragment shaders with stalls or NOPs get a second
+  post-RA schedule on compilation. Both candidates use the same NIR. Keep
+  the trial only if it reduces static cost within the resource checks in
+  er11_ir3.h. Cold shader compilation can cost more. No FPS is inferred.
+* Inspect ER11 cmd and ER11 IR3 per-thread counters. Compare repeated warm
+  runs on the same emulator version, rendering settings and route.
+  Offline A830/A840 tests exercise synthetic NIR, not game frames.
 
-* Keep ER4 and ER6 direct rendering hits. Only extend their misses.
-  Match actual view formats and sizes, including D32S8 paired with two
-  B10G11R11 colors and the six-image G-buffer. Limit additions to 32
-  draws (G-buffer), 16 (dual HDR) or 48 (stored D16 atlas subrect up
-  to 2048 squared). Exclude clears, real resolves, feedback, multiple
-  views and latency overrides. Dynamic rendering reserves unused resolve
-  slots. Count only entries with real attachments.
-* Use static channel masks and unused locations in the pipeline cache key.
-  Preserve alpha when blending. Keep the existing 1x sample lowering and
-  use Mesa's control-flow and dependency checks for conditional discards.
-  Only request extra mediump packing for complete unblended RGBA8 UNORM
-  exports with exact half-representable values. Check halfOutputs on
-  merged-register devices, where max_half_reg alone is misleading.
-* Deduplicate identical translations of adjacent buffer barrier scopes
-  within the same dependency. All stage waits, pending flushes, image
-  barriers, timestamps and dispatches remain. A standalone timestamp
-  can preserve the previous compute bind snapshot in the same stream.
-* Reuse confirmed retirement for timed waits on the same live KGSL
-  context, with the ER9 wrap guard. No additional polling. Earlier
-  ordered-signal times include sleep and cannot be added to GPU time.
+## Original ER8 notes
 
-## Validation
+Experimental Android A8xx build based on ER7 (55bf2dd) and Mesa da3f9ea.
+The ER7 trial schedule helped some synthetic shaders but was unused in
+the sampled game shaders. ER8 keeps the ER6 shader path and ER7's
+three-target G-buffer and LRZ checks. It removes the extra shader compile
+and the per-draw MRT logging. Resolution, precision, sampling policy,
+barriers and shadow alpha tests are unchanged.
 
-The workflow applies er10.patch after the ER9 source and ER6 NIR fixtures
-are installed. It runs the driver policy, descriptor, packet and real
-Mesa NIR tests before Android packaging. No device FPS is predicted by
-the host tests. ER10 extra SYSMEM counts only additional decisions.
-ER10 FS reports modified shaders, trimmed stores, exact output hints
-and selected branches. The counters are per thread. A zero is valid.
-Compare the same warm save, device, patch set and path in alternating
-order. Check shadows, vegetation, color edges and post-processing.
-Separate inter-submit gaps from sampled GPU work and measure FPS
-from frame stats. Compare similar draws, binds and segments per frame.
+## What to measure
+
+* Ordered, complete 64-byte-slot graphics templates can group adjacent
+  inputs by type. The grouped path needs eight or more entries and
+  at least three entries per run on average. Short and alternating
+  templates keep the flat loop. Both paths read fresh payloads in order.
+  Unsupported layouts still use the previous path. A complete set-zero
+  push with no dynamic or inline data updates the binding directly.
+* Incremental updates omit repeated disables of an already disabled
+  descriptor prefetch group. Full state restores, live groups, base
+  updates and cache invalidations are still emitted.
+* Short KGSL command lists start in the submit allocation and grow on
+  demand. WAIT_ALL can use one kernel wait for resolved timestamps on
+  the same queue and context, retaining the absolute deadline. Mixed
+  states and ambiguous timestamp ranges use the original wait loop.
+
+Log counters are cumulative per thread. ER8 thread reports planned
+template uses, fast set-zero binds and empty-load-skips (three dwords
+per group). ER8 KGSL reports coalesced waits on the first hit and at
+4096 boundaries. These count work avoided, not time saved.
+
+## Build and compare
+
+Run the GitHub Actions workflow on turnip-v41-elden-ring-er8. It applies
+er8.patch directly after er6.patch. Historical ER7 shader trial files
+are unused. The host tests cover descriptor traversal, disabled state
+transitions, timestamp wraparound and fallbacks as well as the previous
+MRT, NIR, render-mode and FDL tests.
+
+Install the driver artifact ZIP with meta.json and libvulkan_freedreno.so
+at the root. Keep ER7 installed for rollback. Warm each build on the same
+save, camera path, settings and thermal conditions. Check shadows, foliage,
+lighting and stability before comparing CPU time per frame, p99, GPU
+work excluding inter-submit gaps, and the gaps separately. Compare
+windows with similar draw counts. No on-device gains are assumed.

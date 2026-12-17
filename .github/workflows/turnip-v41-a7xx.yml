@@ -1,4 +1,4 @@
-name: Build Turnip V41 Elden Ring ER10
+name: Build Turnip V41 Elden Ring ER11
 on:
   push:
     branches: [turnip-v41-elden-ring-er8]
@@ -37,21 +37,21 @@ jobs:
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41"
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_Elden_Ring_ER10.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_Elden_Ring_ER11.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Elden-Ring-ER10
+          name: Turnip-V41-Elden-Ring-ER11
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-Elden-Ring-ER10-source
+          name: Turnip-V41-Elden-Ring-ER11-source
           path: |
             turnip-v41/dist/mesa.patch
             turnip-v41/dist/mesa-base.tar.gz
@@ -74,13 +74,9 @@ jobs:
             turnip-v41/dist/test_er7_mrt.cpp
             turnip-v41/dist/er8-test.txt
             turnip-v41/dist/test_er8.cpp
-            turnip-v41/dist/er9.patch
-            turnip-v41/dist/er9-test.txt
-            turnip-v41/dist/test_er9.cpp
-            turnip-v41/dist/bench_er9.cpp
-            turnip-v41/dist/test_er9_stream.cpp
-            turnip-v41/dist/er9-stream.txt
-            turnip-v41/dist/er10.patch
-            turnip-v41/dist/test_er10.cpp
-            turnip-v41/dist/er10-test.txt
+            turnip-v41/dist/er11.patch
+            turnip-v41/dist/test_er11.cpp
+            turnip-v41/dist/test_er11_ir3.cpp
+            turnip-v41/dist/er11-test.txt
+            turnip-v41/dist/er11-static.txt
           if-no-files-found: error

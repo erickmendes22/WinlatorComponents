@@ -28,25 +28,46 @@ new = '''    apply_variant_patches
     "$BOOST_OUTPUT/test-elden"
     git apply "$BOOST_ROOT/er6.patch"
     git apply "$BOOST_ROOT/er8.patch"
-    cp "$BOOST_ROOT"/{er8.h,er7_mrt.h} src/freedreno/vulkan/
-    git apply "$BOOST_ROOT/er9.patch"
-    cp "$BOOST_ROOT"/er6_{pass,nir}.h src/freedreno/vulkan/
-    cp "$BOOST_ROOT/test_er6_nir.cpp" src/freedreno/vulkan/
-    git apply --check "$BOOST_ROOT/er10.patch"
-    git apply "$BOOST_ROOT/er10.patch"
-    for test in er8 er9 er10; do
-        cp "$BOOST_ROOT/test_$test.cpp" "$BOOST_OUTPUT/replay-$test.cpp"
-        c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/src/freedreno/vulkan" -I"$PWD/include" "$BOOST_OUTPUT/replay-$test.cpp" -o "$BOOST_OUTPUT/test-$test"
-        "$BOOST_OUTPUT/test-$test" | tee "$BOOST_OUTPUT/$test-test.txt"
-    done
+    c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/include" "$BOOST_ROOT/test_er8.cpp" -o "$BOOST_OUTPUT/test-er8"
+    "$BOOST_OUTPUT/test-er8" | tee "$BOOST_OUTPUT/er8-test.txt"
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -I"$PWD/include" "$BOOST_ROOT/test_er7_mrt.cpp" -o "$BOOST_OUTPUT/test-er7-mrt"
     "$BOOST_OUTPUT/test-er7-mrt" | tee "$BOOST_OUTPUT/er7-mrt.txt"
-    python3 "$BOOST_ROOT/extract_er9.py" src/freedreno/vulkan "$BOOST_OUTPUT/emitter.h"
-    c++ -std=c++17 -O3 -Wall -Wextra -Werror -I"$BOOST_OUTPUT" -I"$PWD/src/freedreno/vulkan" -I"$PWD/include" "$BOOST_ROOT/test_er9_stream.cpp" -o "$BOOST_OUTPUT/test-stream"
-    "$BOOST_OUTPUT/test-stream" | tee "$BOOST_OUTPUT/er9-stream.txt"
+    cp "$BOOST_ROOT"/{er8.h,er7_mrt.h} src/freedreno/vulkan/
+    cp "$BOOST_ROOT"/er6_{pass,nir}.h src/freedreno/vulkan/
+    cp "$BOOST_ROOT/test_er6_nir.cpp" src/freedreno/vulkan/
+    # Exact ER8 build 23 inputs, before applying the ER11 delta.
+    sha256sum -c <<'ER8_INPUTS'
+462c752432fbff8afb959fbfac419c4e30b8cfb2663e95a978ff36717ae5bf61  src/freedreno/vulkan/er8.h
+5b98d32963f1ad838ac2cc85fccb36d06d6885f0a727b7b5b1271a341a56be5d  src/freedreno/vulkan/er_push.h
+b01b261178405b5f1860e1ba7394d8419687f406fe0ca89bc29cceafaf5608d8  src/freedreno/vulkan/tu_cmd_buffer.cc
+630ef5f850514038971147482839acf14fb7c42c632a5431c139d8ace03b23d1  src/freedreno/vulkan/tu_cmd_buffer.h
+c4376ca8a085cfcfc949c254f75ce4c76d58ef9902dd120368c3257c58918c37  src/freedreno/vulkan/tu_descriptor_set.cc
+3769d62873ef92df6501e9b1b35e717c7b57eb6ee636db803ec0ef4d37041c46  src/freedreno/vulkan/tu_knl_kgsl.cc
+87379ec00a2c5b155d5d8e2eecdd3c2feeb7432ac3e4a15599b3763bd5e5cb69  src/freedreno/vulkan/tu_pipeline.cc
+2a182bf3cf22baaedd1947554b75ba5853c41c762fe395052e4e6521753f594d  src/freedreno/vulkan/tu_pipeline.h
+58b95d17a44d48b3fdd22cf652e8842083da2d4033b8ee16c10544e317ffc264  src/freedreno/vulkan/tu_queue.h
+5f21cc2fa75a3189aaaf76e24b7c52c33663361842f56ebee1a0b1dac1fbf85a  src/freedreno/vulkan/test_er6_nir.cpp
+6344d34de094a5410f289e984e451c4e841f3421fcb5566a6e8c4aeaf6809853  src/freedreno/vulkan/tu_autotune.cc
+79ca219a6bb30706d5802783dd7d0a21391641fa1e7cf8fdbeab150fb8c99b3a  src/freedreno/vulkan/tu_query_pool.cc
+8eb3749a38ed65de4581ba89d9c7d588a03f158e2eab742c7bafe854804d6805  src/freedreno/vulkan/tu_shader.cc
+fade6a9370f2e970ccfc9eed03c3e0fb3e00f9f96c8ace2219b66b9e46652e2b  src/freedreno/vulkan/tu_shader.h
+1b31ea27a34554b81037c27534851ea0768f017ff875e7967229ea7899e7f027  src/freedreno/ir3/ir3_postsched.c
+6b9d06d94cb73a5922c779b78cb60cf917bd285e4613a0730f3523f53de5503b  src/freedreno/ir3/ir3_shader.h
+ER8_INPUTS
+    git apply --check "$BOOST_ROOT/er11.patch"
+    git apply "$BOOST_ROOT/er11.patch"
+    cp "$BOOST_ROOT/test_er11_ir3.cpp" src/freedreno/vulkan/
+    c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_er11.cpp" -o "$BOOST_OUTPUT/test-er11"
+    "$BOOST_OUTPUT/test-er11" | tee "$BOOST_OUTPUT/er11-test.txt"
     cat >> src/freedreno/vulkan/meson.build <<'MESON'
 
 if not meson.is_cross_build()
+  executable('er11_ir3', 'test_er11_ir3.cpp',
+    link_with: libfreedreno_ir3,
+    link_args: ld_args_build_id,
+    dependencies: [idep_libir3decode, idep_mesautil, idep_nir],
+    include_directories: [inc_freedreno, inc_include, inc_src],
+    build_by_default: false)
   executable('er6_nir_test', 'test_er6_nir.cpp',
     dependencies: [idep_mesautil, idep_nir],
     include_directories: [inc_include, inc_src],
@@ -64,6 +85,8 @@ MESON
     meson setup "$BOOST_OUTPUT/host-fdl" "$PWD" --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dvideo-codecs=
     ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/fdl/fd6_ssbo_equivalence
     "$BOOST_OUTPUT/host-fdl/src/freedreno/fdl/fd6_ssbo_equivalence" | tee "$BOOST_OUTPUT/fdl-equivalence.txt"
+    ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/vulkan/er11_ir3
+    "$BOOST_OUTPUT/host-fdl/src/freedreno/vulkan/er11_ir3" 2>&1 | tee "$BOOST_OUTPUT/er11-static.txt"
     ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/vulkan/er6_nir_test
     "$BOOST_OUTPUT/host-fdl/src/freedreno/vulkan/er6_nir_test" | tee -a "$BOOST_OUTPUT/er6-test.txt"
     build_android
@@ -78,5 +101,5 @@ git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.t
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er9.patch,test_er9.cpp,bench_er9.cpp,test_er9_stream.cpp,extract_er9.py,er10.patch,test_er10.cpp} "$BOOST_OUTPUT/"
+cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er11.patch,test_er11.cpp,test_er11_ir3.cpp} "$BOOST_OUTPUT/"
 (cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)
