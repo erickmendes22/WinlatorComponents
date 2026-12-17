@@ -40,7 +40,7 @@ A execução 57 é o controle imediatamente anterior ao ajuste de endereços. Re
 python3 -B turnip-v41/tests/er11/verify.py --replay /tmp/replay --previous-run 57 --gpu-target
 ```
 
-O teste de GPU verifica os sete grupos de fragmentos contra a referência ER8, desconta o custo do preâmbulo e exige pelo menos 1 ms de GPU ativa em cada janela central antes de arredondar. O ganho de CPU e o intervalo ocioso ficam fora desse cálculo. Os critérios adicionais de publicação Android continuam em `estimate.meets`.
+O teste de GPU verifica os sete grupos de fragmentos contra a referência ER8, desconta o custo do preâmbulo e exige pelo menos 1 ms de GPU ativa em cada janela central antes de arredondar. O ganho de CPU e o intervalo ocioso ficam fora desse cálculo. A build Android de teste exige ainda economia projetada de CPU e queda na soma dos atrasos SS e SY dos sete grupos. A análise de logs do aparelho em `performance.py` é independente da compilação.
 
 O teste do compilador cobre A830 e A840. Ele exige que as leituras SSBO e de textura permaneçam nos blocos originais. Verifica também a rejeição de cadeias longas, dependências de memória, constantes indiretas e combinações de opções inválidas. O filtro trabalha com a estrutura do shader, sem identificar arquivos do jogo.
 

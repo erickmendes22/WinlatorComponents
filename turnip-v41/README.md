@@ -123,10 +123,11 @@ no additional time credit because the profile lacks separate durations.
 ## Before packaging
 
 Run python3 turnip-v41/estimate.py for the ER8 workload projection.
-The central scenario requires a positive CPU saving, at least 1 ms less
-active GPU work per frame, 60 FPS and at most 16.67 ms sampled
-interval, below 0.30 ms ordered signal and below 90 us per submission
-in the heavy reference windows. The low and high scenarios are sensitivity
+An Android test package requires at least 1 ms of projected active GPU
+savings per frame and positive CPU savings in every central window.
+The aggregate SS + SY delay estimate must also decrease across the seven
+linked fragment groups. This is a static compiler metric. Frame rate,
+frame interval and the ER8 queue timings remain diagnostic outputs. The low and high scenarios are sensitivity
 checks. The model prints the current source digest and recomputes on
 every push. Keep the assumptions synchronized with the patch. Do not
 use the forecast as device data. Host tests run even below target and

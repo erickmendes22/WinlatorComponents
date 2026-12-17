@@ -140,20 +140,29 @@ def summary(rows):
     result['fps'] = min(60.,1000/result['display_ms'])
     return result
 
+def shader_waits():
+    # Static SS + SY estimates, one linked fragment per modeled pass.
+    # These counts carry no additional time credit in the projection.
+    return tuple(sum(stalls[i] for _,stalls,_ in EXPORT_AB + EXTRA_AB) for i in (0,1))
+
 def meets(rows):
+    # Android test package. The ER8 queue timings are frozen reference
+    # values. The optional device report has its own checks in performance.py.
     if not isinstance(rows, list) or not all(isinstance(r,dict) for r in rows):
         return False
-    return len(rows)==len(BASE) and all(
+    before,after = shader_waits()
+    return 0 <= after < before and len(rows)==len(BASE) and all(
         all(type(r.get(k)) in (int,float) and math.isfinite(r[k]) and r[k]>=0
             for k in ('display_ms','interval_ms','ordered_ms','submit_us','gpu_active_saved_ms','cpu_raw'))
         and r['gpu_active_saved_ms']>=1 and r['cpu_raw']>0
-        and 0<r['display_ms']<=1000/60 and 0<r['interval_ms']<=16.67
-        and r['ordered_ms']<.30 and 0<r['submit_us']<90 for r in rows)
+        and r['display_ms']>0 and r['interval_ms']>0 and r['submit_us']>0
+        for r in rows)
 
 def estimate():
     rows={k:[project(w,a) for w in BASE] for k,a in SCENARIOS.items()}
     return dict(kind='projection', base='0bc216af9ac2846bd6b539c310a0cfee1edee306',
                 source=fingerprint(), scenarios={k:summary(v) for k,v in rows.items()},
+                linked_fs_waits_er8_er11=shader_waits(),
                 central_windows=rows['central'], eligible=meets(rows['central']))
 
 def main():

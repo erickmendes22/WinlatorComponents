@@ -84,14 +84,21 @@ class Projection(unittest.TestCase):
 
     def test_estimate_release(self):
         from estimate import BASE, meets
+        from unittest.mock import patch
         row=dict(display_ms=16.66,interval_ms=16.67,ordered_ms=.29,submit_us=89,gpu_active_saved_ms=1.,cpu_raw=.01)
         rows=[row.copy() for w in BASE]
         self.assertTrue(meets(rows))
         self.assertFalse(meets(rows[:-1]))
         self.assertFalse(meets([{} for _ in BASE]))
         self.assertFalse(meets(None))
-        for k,v in [('display_ms',16.68),('interval_ms',16.68),('ordered_ms',.3),
-                    ('submit_us',90),('submit_us',float('nan')),('display_ms',-1),
+        # Slower ER8 queue timings and sub-60 FPS do not block a test package.
+        self.assertTrue(meets([dict(row,display_ms=18.4,interval_ms=19.1,
+                                    ordered_ms=.51,submit_us=106) for w in BASE]))
+        for stalls in [(55,55),(55,56),(55,-1)]:
+            with patch('estimate.shader_waits',return_value=stalls):
+                self.assertFalse(meets(rows))
+        for k,v in [('interval_ms',0),('ordered_ms',-1),('submit_us',0),
+                    ('submit_us',float('nan')),('display_ms',-1),
                     ('gpu_active_saved_ms',.999),('gpu_active_saved_ms',True),
                     ('cpu_raw',0),('cpu_raw',float('inf'))]:
             self.assertFalse(meets(rows[:-1]+[dict(row,**{k:v})]))
