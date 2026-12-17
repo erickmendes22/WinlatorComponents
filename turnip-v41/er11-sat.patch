@@ -1,0 +1,51 @@
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index e138ad2..4406488 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2020,4 +2020,13 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+           (!g.fsr || vk_fragment_shading_rate_is_disabled(g.fsr))) {
+          fs.er6_single = true;
++         // Bake only immutable conversion state into the shader cache key.
++         // A dynamic write mask does not change the conversion of live lanes.
++         fs.er11_sat_exports =
++            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_BLEND_ENABLES) &&
++            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_LOGIC_OP_ENABLE) &&
++            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP) &&
++            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_ONE_ENABLE) &&
++            er7_three_rt(g.cb, g.cal, g.rp, g.ms->alpha_to_coverage_enable,
++                         g.ms->alpha_to_one_enable);
+          fs.force_sample_interp = false;
+          const unsigned n = g.rp->color_attachment_count;
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 9b94e7c..f4ab95f 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -6,4 +6,5 @@
+ #include "tu_shader.h"
+ #include "er6_nir.h"
++#include "er11_sat.h"
+
+ #include <initializer_list>
+@@ -288,4 +289,9 @@ tu_spirv_to_nir(struct tu_device *dev,
+    ir3_optimize_loop(dev->compiler, &optimize_options, nir);
+
++   // Scalarization has removed dead read-modify-write chains. Run
++   // before IO temporaries hide the per-channel selects under phis.
++   if (stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
++      er11_saturate_exports(nir);
++
+    nir_opt_peephole_select_options peephole_select_options = {
+       .limit = 0,
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 4d599f8..405b5ea 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -152,6 +152,7 @@ struct tu_shader_key {
+    bool er6_single : 1;
+    bool er6_discard : 1;
++   bool er11_sat_exports : 1;
+    uint32_t er6_drop : 8;
+-   uint32_t padding : 13;
++   uint32_t padding : 12;
+
+    enum ir3_wavesize_option api_wavesize, real_wavesize;

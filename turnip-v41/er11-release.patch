@@ -2,11 +2,14 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
 index 6556f7f..8c20629 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
-@@ -10,2 +10,3 @@
+@@ -9,4 +9,5 @@
+
  #include "tu_autotune.h"
 +#include "er11_release.h"
 
-@@ -539,7 +540,19 @@ struct tu_autotune::rp_entry {
+ #include <algorithm>
+@@ -538,9 +539,21 @@ struct tu_autotune::rp_entry {
+    }
 
 +   bool owns_memory() const { return map && bo.bo; }
 +
@@ -28,7 +31,9 @@ index 6556f7f..8c20629 100644
 -         tu_suballoc_bo_free(&device->autotune->suballoc, &bo);
 +         release_locked();
        }
-@@ -829,2 +842,11 @@ tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track
+    }
+@@ -828,4 +841,13 @@ tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track
+ }
 
 +tu_autotune::rp_entry_batch::~rp_entry_batch()
 +{
@@ -40,11 +45,14 @@ index 6556f7f..8c20629 100644
 +}
 +
  bool
+ tu_autotune::rp_entry_batch::requires_processing() const
 diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
 index f423d67..0d0e413 100644
 --- a/src/freedreno/vulkan/tu_autotune.h
 +++ b/src/freedreno/vulkan/tu_autotune.h
-@@ -137,2 +137,3 @@ struct tu_autotune {
+@@ -136,4 +136,5 @@ struct tu_autotune {
+
        rp_entry_batch(struct tu_device *device, bool track_preempt_latency);
 +      ~rp_entry_batch();
 
+       /* Disable the copy/move to avoid performance hazards. */

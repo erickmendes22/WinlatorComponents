@@ -21,7 +21,7 @@ assert b"ER11 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
 assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER10 KGSL", b"ER10 FS", b"ER10 extra"))
 meta["packageVersion"] = "ER11"
 meta["name"] = "Turnip V41 Elden Ring ER11"
-meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER11 for A8xx: ER8 base. Direct graphics packets, inline compute constants and immutable compute uploads. ER8 shader compiler. Original precision and resolution."
+meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER11 for A8xx: ER8 base. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
 target = out / "Turnip_V41_Elden_Ring_ER11.zip"
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
