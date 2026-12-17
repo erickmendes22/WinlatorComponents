@@ -40,3 +40,11 @@ index 6556f7f..8c20629 100644
 +}
 +
  bool
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index f423d67..0d0e413 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -137,2 +137,3 @@ struct tu_autotune {
+       rp_entry_batch(struct tu_device *device, bool track_preempt_latency);
++      ~rp_entry_batch();
+

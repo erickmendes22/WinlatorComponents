@@ -131,13 +131,13 @@ if sys.argv[2] == "--host-tests":
     s = s.replace("    package_driver\n", "", 1)
     new = new.replace("    build_android\n", """
     host="$BOOST_OUTPUT/host-fdl"
+    (cd "$host" && python3 "$BOOST_ROOT/offline_link.py")
     ninja -C "$host" -t targets all > "$host/targets.txt"
     for unit in tu_cmd_buffer tu_pipeline tu_shader tu_descriptor_set tu_autotune ir3_nir; do
         target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc?[.]o$") {print $1; exit}' "$host/targets.txt")
         test -n "$target"
         ninja -C "$host" "$target"
     done
-    (cd "$host" && python3 "$BOOST_ROOT/offline_link.py")
     echo "PASS host validation only"
 """)
     assert "    build_android" not in new and "    package_driver" not in s[s.index("main() {"):]
