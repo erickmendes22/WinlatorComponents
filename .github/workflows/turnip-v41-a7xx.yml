@@ -50,6 +50,7 @@ jobs:
           path: |
             turnip-v41/dist/er11_ir3
             turnip-v41/dist/ir3-export.txt
+            turnip-v41/dist/ir3-static.tar.gz
             turnip-v41/dist/unorm.txt
           if-no-files-found: error
           retention-days: 7

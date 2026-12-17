@@ -53,6 +53,9 @@ static void probe(struct ir3_compiler *c, const char *path)
    nir_opt_combine_stores(s,nir_var_all);
    nir_lower_system_values(s);
    er6_center_fs(s);
+   nir_lower_is_helper_invocation(s);
+   struct ir3_optimize_options opt = {};
+   ir3_optimize_loop(c,&opt,s);
    unsigned before = count_alu(s);
    unsigned matched = er11_saturate_exports(s);
    nir_validate_shader(s,"SPIR-V export probe");
@@ -80,17 +83,34 @@ static void synthetic(struct ir3_compiler *c, const char *model, unsigned mode)
          values[j] = mode==1?nir_bcsel(&b,nir_feq(&b,x,y),x,zero):
                      nir_bcsel(&b,nir_fneu(&b,x,y),zero,mode==4?nir_channel(&b,pos,j):x);
       }
-      nir_store_var(&b,var,nir_vec(&b,values,4),15);
+      if (mode==8 || mode==9) {
+         // Real read-modify-write form used for separate SPIR-V channels.
+         // Mode 8 keeps one live output read. Mode 9 overwrites every lane.
+         auto *old = nir_load_var(&b,var);
+         for (unsigned lane=(mode==8?1:0);lane<4;++lane) {
+            nir_def *comps[4];
+            for (unsigned a=0;a<4;++a)
+               comps[a] = a==lane ? values[a] : nir_channel(&b,old,a);
+            old = nir_vec(&b,comps,4);
+         }
+         nir_store_var(&b,var,old,15);
+      } else {
+         nir_store_var(&b,var,nir_vec(&b,values,4),15);
+      }
    }
    nir_shader_gather_info(s,nir_shader_get_entrypoint(s));
    s->info.fs.uses_fbfetch_output = mode==6;
    s->info.fs.color_is_dual_source = mode==7;
-   if (mode==8) s->info.outputs_read = 1;
+   if (mode>=8) {
+      REQUIRE(s->info.outputs_read);
+      struct ir3_optimize_options opt = {};
+      ir3_optimize_loop(c,&opt,s);
+   }
    auto *after = nir_shader_clone(nullptr,s);
    unsigned n = er11_saturate_exports(after);
-   REQUIRE(n==(mode<2?12u:0u));
+   REQUIRE(n==((mode<2 || mode==9)?12u:0u));
    REQUIRE(!er11_saturate_exports(after));
-   if (mode>=2) { ralloc_free(s); ralloc_free(after); return; }
+   if (mode>=2 && mode!=9) { ralloc_free(s); ralloc_free(after); return; }
    unsigned instr[2], waves[2], spill[2], regs[2];
    for (unsigned i=0; i<2; ++i) {
       auto *fs = i?after:s;
@@ -133,7 +153,7 @@ int main(int argc, char **argv)
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
       if (argc==1)
-         for (unsigned k=0;k<9;k++) synthetic(c,gen?"A840":"A830",k);
+         for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen)
          for (int j=1;j<argc;j++) probe(c,argv[j]);
       ir3_compiler_destroy(c);

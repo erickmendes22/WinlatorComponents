@@ -67,11 +67,12 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
 static inline unsigned
 er11_saturate_exports(nir_shader *s)
 {
-   if (s->info.stage != MESA_SHADER_FRAGMENT || s->info.outputs_read ||
+   if (s->info.stage != MESA_SHADER_FRAGMENT || s->info.io_lowered ||
        s->info.fs.color_is_dual_source || s->info.fs.uses_fbfetch_output)
       return 0;
-   // Before IO lowering reject any output dereference other than a direct
-   // store, even if the output read mask has not yet been gathered.
+   // SPIR-V component writes start as vec4 read/modify/write. After
+   // scalarization, the recorded outputs_read mask may be stale. Reject
+   // every actual surviving output read, alias or indirect dereference.
    nir_foreach_function_impl(impl, s) {
       nir_foreach_block(block, impl) {
          nir_foreach_instr(ins, block) {

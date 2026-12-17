@@ -137,6 +137,7 @@ if sys.argv[2] == "--host-tests":
         test -n "$target"
         ninja -C "$host" "$target"
     done
+    (cd "$host" && python3 "$BOOST_ROOT/offline_link.py")
     echo "PASS host validation only"
 """)
     assert "    build_android" not in new and "    package_driver" not in s[s.index("main() {"):]
