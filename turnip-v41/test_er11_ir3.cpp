@@ -15,6 +15,7 @@
 #include "er6_nir.h"
 #include "er11_sat.h"
 #include "er11_address.h"
+#include "er13_shader.h"
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"failed: %s at %d\n",#x,__LINE__); abort(); } } while (0)
 
 
@@ -437,6 +438,42 @@ static void check_tail(struct ir3_compiler *c)
    }
 }
 
+// Exercise the exact matcher, including cases where replacing the else
+// operand with true would change which shadow texels survive.
+static void check_shadow_bool(ir3_compiler *c)
+{
+   for (int mode = 0; mode < 10; ++mode) {
+      auto b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                              ir3_get_compiler_options(c),"shadow predicate");
+      auto *s = b.shader;
+      auto *pos = nir_load_frag_coord(&b);
+      auto *x = nir_channel(&b, pos, 0);
+      auto *y = nir_channel(&b, pos, 1);
+      auto *zero = nir_imm_int(&b, 0);
+      auto *one = nir_imm_int(&b, 1);
+      auto *test = nir_ine(&b, x, mode == 1 ? one : zero);
+      auto *alpha = nir_ine(&b, y, zero);
+      auto *both = mode == 2 ? nir_ior(&b, test, alpha) :
+                   mode == 9 ? nir_iand(&b, alpha, test) : nir_iand(&b, test, alpha);
+      auto *fallback = nir_icsel_eqz(&b, mode == 3 ? nir_channel(&b, pos, 2) : x, y, mode == 4 ? zero : one);
+      auto *branch = nir_push_if(&b, mode == 5 ? both : nir_inot(&b, both));
+      auto *keep = nir_b2i32(&b, alpha);
+      nir_push_else(&b, branch);
+      nir_pop_if(&b, branch);
+      auto *value = nir_if_phi(&b, keep, fallback);
+      auto *discard = nir_ieq(&b, mode == 6 ? one : zero, value);
+      nir_demote_if(&b, discard);
+      s->info.fs.uses_discard = true;
+      s->info.writes_memory = mode == 7;
+      s->info.outputs_written = mode == 8 ? 1 : 0;
+      nir_validate_shader(s, "before shadow predicate");
+      REQUIRE(er13_shadow(s) == (mode == 0 || mode == 9));
+      REQUIRE(!er13_shadow(s));
+      nir_validate_shader(s, "after shadow predicate");
+      ralloc_free(s);
+   }
+}
+
 int main(int argc, char **argv)
 {
    setbuf(stdout,nullptr);
@@ -456,7 +493,7 @@ int main(int argc, char **argv)
       const auto *info=fd_dev_info_raw(&id);
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
-      if (argc==1) { check_budget(c); check_tail(c); check_address(c); }
+      if (argc==1) { check_budget(c); check_tail(c); check_address(c); check_shadow_bool(c); }
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen) {

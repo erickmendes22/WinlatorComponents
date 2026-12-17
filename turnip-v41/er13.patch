@@ -1,0 +1,111 @@
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -19,6 +19,7 @@
+
+ #include "nir_builtin_builder.h"
+ #include "er11_address.h"
++#include "er13_shader.h"
+
+ /* For use by binning_pass shaders, where const_state is const, but expected
+  * to be already set up when we compiled the corresponding non-binning variant
+@@ -1893,6 +1894,19 @@
+       OPT(s, er11_address_schedule, so->shader_options.cutout_samples,
+           so->shader_options.shadow_samples);
+
++   /* The address pass above consumes actual sample counts. Reserve
++    * unused values only for the remaining scheduling passes. */
++   if (so->shader_options.shadow_samples == 2 && er13_shadow(s)) {
++      OPT(s, nir_opt_move, nir_move_comparisons);
++      so->shader_options.shadow_samples = ER13_SHADOW_BOOL;
++   }
++   if (so->shader_options.cutout_samples == 2 && er13_normalizations(s)) {
++      OPT(s, nir_opt_sink, nir_move_load_input);
++      so->shader_options.cutout_samples = ER13_SUNK_INPUTS;
++   }
++   if (so->shader_options.cutout_samples == 3 && er13_vector_chain(s))
++      so->shader_options.cutout_samples = ER13_VECTOR_CHAIN;
++
+    if (ir3_shader_debug & IR3_DBG_DISASM) {
+       mesa_logi("----------------------");
+       nir_log_shaderi(s);
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -240,7 +240,8 @@
+       /* In split cutouts, issuing every barycentric first can leave
+        * texture dependencies idle. Keep the normal priority for all
+        * other shaders. The general ready list still includes inputs. */
+-      if (ctx->v->shader_options.cutout_samples)
++      if (ctx->v->shader_options.cutout_samples ||
++          ctx->v->shader_options.shadow_samples == ER13_SHADOW_BOOL)
+          break;
+       if (!is_input(n->instr))
+          continue;
+@@ -281,9 +282,6 @@
+       return chosen->instr;
+    }
+
+-   /* For two-sample cutouts keep the original predicate and let
+-    * ready ALU compete with SFU and TEX by critical path. The general
+-    * list below still accounts for hard and soft delays. */
+    /* Next prioritize expensive instructions: */
+    foreach_sched_node (n, &ctx->dag->heads) {
+       unsigned d = node_delay_soft(ctx, n);
+@@ -291,8 +289,14 @@
+       if (d > 0)
+          continue;
+
+-      if (ctx->v->shader_options.cutout_samples == 2)
++      /* Batch expensive producers behind outstanding work of the
++       * same class. Otherwise let them compete with ready ALU below. */
++      const unsigned cutout = ctx->v->shader_options.cutout_samples;
++      if (cutout == 2)
+          break;
++      if ((cutout == ER13_SUNK_INPUTS || cutout == 4 || cutout == ER13_VECTOR_CHAIN) &&
++          (is_sy_producer(n->instr) ? !bd->sy_delay : !bd->ss_delay))
++         continue;
+       if (!(is_ss_producer(n->instr) || is_sy_producer(n->instr)))
+          continue;
+
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -75,6 +75,7 @@
+    struct ir3 *ir;
+    struct ir3_compiler *compiler;
+    bool cutout;
++   bool two_samples;
+    struct ir3_block *block; /* the current block */
+    struct dag *dag;
+
+@@ -808,7 +809,9 @@
+       int live = live_effect(n->instr);
+       /* Let one scalar become live to unlock independent arithmetic
+        * while the selected cutout waits for a texture result. */
+-      if (live > (ctx->cutout ? 1 : 0))
++      /* On two-sample cutouts let the general ready list handle
++       * delayed nodes after sinking inputs. Keep every dependency. */
++      if (live > (ctx->cutout ? 1 : 0) || (ctx->two_samples && d))
+          continue;
+
+       if (!check_instr(ctx, notes, n->instr))
+@@ -1363,6 +1366,7 @@
+    ctx->ir = ir;
+    ctx->compiler = ir->compiler;
+    ctx->cutout = cutout_samples >= 3;
++   ctx->two_samples = cutout_samples == ER13_SUNK_INPUTS;
+
+    foreach_block (block, &ir->block_list) {
+       foreach_instr (instr, &block->instr_list) {
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -624,6 +624,11 @@
+    bool fragdata_dynamic_remap;
+    /* Zero keeps the original scheduler for every other shader. */
+    uint8_t cutout_samples;
++   /* Late per-variant hints. Turnip initially supplies 2..4 for color
++    * and 1..3 for depth, or zero for an unselected shader. */
++#define ER13_SUNK_INPUTS 1
++#define ER13_VECTOR_CHAIN 5
++#define ER13_SHADOW_BOOL 4
+    /* Zero unless the driver selected a compact depth-only cutout. */
+    uint8_t shadow_samples;
+ };

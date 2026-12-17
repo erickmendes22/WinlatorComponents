@@ -1,0 +1,98 @@
+{
+  "source": "ad5344efc13faadf5da45dede1244ab55c837d76100453431d28ef060d137b7c",
+  "reference": "ER12",
+  "compiler": {
+    "pairs_gbuffer": {
+      "cases": 252,
+      "shorter": 6,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        86632,
+        86451
+      ],
+      "waits": [
+        15667,
+        15559
+      ],
+      "preamble_up": 3,
+      "changed": 13
+    },
+    "pairs_d16": {
+      "cases": 50,
+      "shorter": 19,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        8443,
+        8419
+      ],
+      "waits": [
+        3885,
+        3804
+      ],
+      "preamble_up": 0,
+      "changed": 19
+    },
+    "single_gbuffer": {
+      "cases": 205,
+      "shorter": 6,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        68859,
+        68688
+      ],
+      "waits": [
+        12907,
+        12777
+      ],
+      "preamble_up": 3,
+      "changed": 9
+    },
+    "single_zero_color": {
+      "cases": 47,
+      "shorter": 13,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        7457,
+        7438
+      ],
+      "waits": [
+        3421,
+        3397
+      ],
+      "preamble_up": 0,
+      "changed": 14
+    }
+  },
+  "replay_passed": true,
+  "wait_reduction": true,
+  "cpu_gain_preserved": null,
+  "projection": {
+    "gbuffer": 0.028930598841573178,
+    "d16": 0.017601806239737276,
+    "matched_ms": 5.075633333333333,
+    "changed_ms": 1.5341333333333333,
+    "windows": 30,
+    "full_exposure_ms": 0.04653240508131046
+  },
+  "fragment_projection_ms": 0.02326620254065523
+}

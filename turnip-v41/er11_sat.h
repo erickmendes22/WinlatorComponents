@@ -98,10 +98,11 @@ er11_saturate_exports(nir_shader *s)
 }
 
 // Restrict extra work to compact cutouts. Long texture chains can lose
-// latency-hiding arithmetic when the sanitizers are removed. Four or more
-// samples require a repeated binding and an opportunity for value numbering.
+// latency-hiding arithmetic when the sanitizers are removed. Four distinct
+// samples are allowed only on branch-heavy G-buffer exports before linking.
 static inline bool
-er11_cutout_budget(nir_shader *s, bool late, bool &repeat, unsigned *count = nullptr)
+er11_cutout_budget(nir_shader *s, bool late, bool &repeat, unsigned *count = nullptr,
+                   bool four = false)
 {
    repeat = false;
    if (s->info.stage != MESA_SHADER_FRAGMENT || !s->info.fs.uses_discard ||
@@ -109,8 +110,11 @@ er11_cutout_budget(nir_shader *s, bool late, bool &repeat, unsigned *count = nul
        s->info.writes_memory || s->info.io_lowered != late)
       return false;
    unsigned alu = 0, samples = 0;
+   unsigned branches = 0;
    nir_variable *bindings[5] = {};
    nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
+      if (four && nir_block_get_following_if(block))
+         ++branches;
       nir_foreach_instr(ins, block) {
          if (ins->type == nir_instr_type_alu && ++alu > 256)
             return false;
@@ -136,7 +140,8 @@ er11_cutout_budget(nir_shader *s, bool late, bool &repeat, unsigned *count = nul
    }
    if (count)
       *count = samples;
-   return samples && (samples <= 3 || repeat);
+   return samples && (samples <= 3 || repeat ||
+                      (four && !late && samples == 4 && branches >= 6));
 }
 
 static inline unsigned
@@ -160,9 +165,11 @@ er11_opaque_budget(nir_shader *s)
        s->info.fs.color_is_dual_source || s->info.writes_memory)
       return false;
    unsigned alu = 0, samples = 0;
+   bool wide = false;
    // Several typed SSBO views can alias a single descriptor.
    nir_foreach_variable_with_modes(v, s, nir_var_mem_ssbo) {
-      if (v->data.descriptor_set || v->data.binding >= 4 ||
+      wide |= v->data.binding >= 4;
+      if (v->data.descriptor_set || v->data.binding >= 6 ||
           glsl_type_is_array(v->type))
          return false;
    }
@@ -180,7 +187,7 @@ er11_opaque_budget(nir_shader *s)
          }
       }
    }
-   return samples != 0;
+   return samples != 0 && (!wide || samples == 3);
 }
 
 // For single-sample D16 depth-only cutouts run value numbering before
@@ -208,7 +215,7 @@ er11_opt_cutout(nir_shader *s)
    bool repeat;
    if (er11_opaque_budget(s))
       return er11_saturate_exports(s);
-   if (!er11_cutout_budget(s, false, repeat))
+   if (!er11_cutout_budget(s, false, repeat, nullptr, true))
       return 0;
    const unsigned n = er11_saturate_exports(s);
    // GCM checks full instruction equality and the legal motion range.

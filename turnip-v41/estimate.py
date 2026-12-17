@@ -158,12 +158,27 @@ def meets(rows):
         and r['display_ms']>0 and r['interval_ms']>0 and r['submit_us']>0
         for r in rows)
 
+def candidate_ok(report, source):
+    # ER11's static model failed to reproduce its projected millisecond
+    # in the ER8/ER12 device comparison. Never reuse that credit.
+    if not isinstance(report, dict) or report.get('source') != source:
+        return False
+    saved = report.get('fragment_projection_ms')
+    return (type(saved) in (float, int) and math.isfinite(saved) and saved >= 1.0
+            and report.get('replay_passed') is True
+            and report.get('wait_reduction') is True
+            and report.get('cpu_gain_preserved') is True)
+
+
 def estimate():
     rows={k:[project(w,a) for w in BASE] for k,a in SCENARIOS.items()}
-    return dict(kind='projection', base='0bc216af9ac2846bd6b539c310a0cfee1edee306',
+    path = Path(__file__).with_name('tests')/'er13'/'evidence.json'
+    evidence = json.loads(path.read_text()) if path.exists() else {}
+    return dict(kind='historical ER8 projection', base='0bc216af9ac2846bd6b539c310a0cfee1edee306',
                 source=fingerprint(), scenarios={k:summary(v) for k,v in rows.items()},
                 linked_fs_waits_er8_er11=shader_waits(),
-                central_windows=rows['central'], eligible=meets(rows['central']))
+                central_windows=rows['central'], historical_eligible=meets(rows['central']),
+                candidate=evidence, eligible=candidate_ok(evidence, fingerprint()))
 
 def main():
     parser=ArgumentParser(description=__doc__)
@@ -176,7 +191,7 @@ def main():
         with args.github_output.open('a') as out:
             print('eligible='+str(result['eligible']).lower(),file=out)
     if args.release and not result['eligible']:
-        raise SystemExit('ER8 forecast below target. Android build skipped.')
+        raise SystemExit('Current evidence does not establish the target. Android build skipped.')
 
 if __name__=='__main__':
     main()
