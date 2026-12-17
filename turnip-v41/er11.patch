@@ -415,6 +415,47 @@ index 0000000..48b3e8e
 +                         (probability >= 99 && sysmem);
 +   return dominant && (random / 100) % 8 != 0;
 +}
+diff --git a/src/freedreno/vulkan/er11_pool.h b/src/freedreno/vulkan/er11_pool.h
+new file mode 100644
+index 0000000..5e71440
+--- /dev/null
++++ b/src/freedreno/vulkan/er11_pool.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <stdint.h>
++
++// Non-owning tail of a suballocation. All owners and users are unique_ptr
++// entries of one non-movable batch. The batch is retained until its fence,
++// and entries are never removed individually or shared between batches.
++struct er11_rp_pool {
++   uint64_t next_va = 0;
++   uint8_t *next = nullptr;
++   unsigned remaining = 0;
++   bool seen = false;
++
++   unsigned slots() const { return seen ? 8 : 1; }
++
++   void seed(uint64_t va, uint8_t *map, unsigned stride, unsigned count)
++   {
++      seen = true;
++      remaining = count - 1;
++      next_va = va + stride;
++      next = map + stride;
++   }
++
++   bool take(uint64_t &va, uint8_t *&map, unsigned stride)
++   {
++      if (!remaining)
++         return false;
++      va = next_va;
++      map = next;
++      next_va += stride;
++      next += stride;
++      --remaining;
++      return true;
++   }
++};
 diff --git a/src/freedreno/vulkan/test_er6_nir.cpp b/src/freedreno/vulkan/test_er6_nir.cpp
 index 441dece..31653c0 100644
 --- a/src/freedreno/vulkan/test_er6_nir.cpp
@@ -511,7 +552,7 @@ index 441dece..31653c0 100644
        test(i,false,false);
        test(i,true,false);
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
-index 9abc092..ddbeb73 100644
+index 9abc092..6556f7f 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
 @@ -1,6 +1,7 @@
@@ -522,7 +563,73 @@ index 9abc092..ddbeb73 100644
  /*
   * Copyright © 2021 Igalia S.L.
   * SPDX-License-Identifier: MIT
-@@ -1232,10 +1233,13 @@ struct tu_autotune::rp_history {
+@@ -514,7 +515,8 @@ struct tu_autotune::rp_entry {
+  private:
+    struct tu_device *device;
+ 
+-   struct tu_suballoc_bo bo;
++   struct tu_suballoc_bo bo{};
++   er11_rp_pool *pool;
+    uint8_t *map; /* A direct pointer to the BO's CPU mapping. */
+ 
+    static_assert(alignof(rp_gpu_data) == 16);
+@@ -530,14 +532,14 @@ struct tu_autotune::rp_entry {
+    uint32_t tile_count;
+    uint32_t draw_count;
+ 
+-   rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config, uint32_t draw_count)
+-       : device(device), map(nullptr), history(std::move(history)), config(config), draw_count(draw_count)
++   rp_entry(struct tu_device *device, er11_rp_pool *pool, rp_history_handle &&history, config_t config, uint32_t draw_count)
++       : device(device), pool(pool), map(nullptr), history(std::move(history)), config(config), draw_count(draw_count)
+    {
+    }
+ 
+    ~rp_entry()
+    {
+-      if (map) {
++      if (map && bo.bo) {
+          std::scoped_lock lock(device->autotune->suballoc_mutex);
+          tu_suballoc_bo_free(&device->autotune->suballoc, &bo);
+       }
+@@ -555,14 +557,35 @@ struct tu_autotune::rp_entry {
+       this->tile_count = tile_count;
+       size_t total_size = sizeof(rp_gpu_data) + (tile_count * sizeof(tile_gpu_data));
+ 
+-      std::scoped_lock lock(device->autotune->suballoc_mutex);
+-      VkResult result = tu_suballoc_bo_alloc(&bo, &device->autotune->suballoc, total_size, alignof(rp_gpu_data));
++      // Each borrower has a distinct GPU address and no BO reference.
++      // Variable-length tile data retains its own allocation.
++      const bool batch = pool && sysmem && !tile_count;
++      if (batch && pool->take(bo.iova, map, sizeof(rp_gpu_data))) {
++         memset(map, 0, total_size);
++         return;
++      }
++      unsigned slots = batch ? pool->slots() : 1;
++      VkResult result;
++      {
++         std::scoped_lock lock(device->autotune->suballoc_mutex);
++         auto reserve = [&] {
++            return tu_suballoc_bo_alloc(&bo, &device->autotune->suballoc,
++                                        total_size * slots, alignof(rp_gpu_data));
++         };
++         result = reserve();
++         if (result != VK_SUCCESS && slots > 1) {
++            slots = 1;
++            result = reserve();
++         }
++      }
+       if (result != VK_SUCCESS) {
+          mesa_loge("Failed to allocate BO for autotune rp_entry: %u", result);
+          return;
+       }
+ 
+       map = static_cast<uint8_t *>(tu_suballoc_bo_map(&bo));
++      if (batch)
++         pool->seed(bo.iova, map, sizeof(rp_gpu_data), slots);
+       memset(map, 0, total_size);
+    }
+ 
+@@ -1232,10 +1255,13 @@ struct tu_autotune::rp_history {
        }
  
      public:
@@ -538,7 +645,18 @@ index 9abc092..ddbeb73 100644
           render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
  
           at_log_profiled_h("%" PRIu32 "%% sysmem chance, using %s", history.hash, l_sysmem_probability,
-@@ -1974,6 +1978,18 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+@@ -1794,8 +1820,9 @@ tu_autotune::cmd_buf_ctx::attach_rp_entry(struct tu_device *device,
+                                           config_t config,
+                                           uint32_t drawcall_count)
+ {
++   auto *pool = device->physical_device->info->chip == 8 ? &batch->pool : nullptr;
+    std::unique_ptr<rp_entry> &new_entry =
+-      batch->entries.emplace_back(std::make_unique<rp_entry>(device, std::move(history), config, drawcall_count));
++      batch->entries.emplace_back(std::make_unique<rp_entry>(device, pool, std::move(history), config, drawcall_count));
+    return new_entry.get();
+ }
+ 
+@@ -1974,6 +2001,18 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
              return render_mode::SYSMEM;
           }
        }
@@ -557,7 +675,7 @@ index 9abc092..ddbeb73 100644
        return std::nullopt;
     }();
  
-@@ -2011,6 +2027,24 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+@@ -2011,6 +2050,24 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
           history.preempt_optimize.mark_as_latency_sensitive();
        }
     }
@@ -582,6 +700,26 @@ index 9abc092..ddbeb73 100644
     *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
  
     if (config.test(mod_flag::PREEMPT_OPTIMIZE) && history.preempt_optimize.is_latency_sensitive()) {
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 15a1901..f423d67 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -17,6 +17,7 @@
+ 
+ #include "tu_cs.h"
+ #include "tu_suballoc.h"
++#include "er11_pool.h"
+ 
+ /* Autotune allows for us to tune rendering parameters (such as GMEM vs SYSMEM, tile size divisor, etc.) based on
+  * dynamic analysis of the rendering workload via on-GPU profiling. This lets us make much better decisions than static
+@@ -127,6 +128,7 @@ struct tu_autotune {
+                          valid fence. */
+       uint32_t fence; /* The fence value which is used to signal the completion of the CB submission. This is used to
+                          determine when the entries can be processed. */
++      er11_rp_pool pool{};
+       std::vector<std::unique_ptr<rp_entry>> entries;
+       std::unordered_map<uint64_t, uint32_t> all_renderpasses;
+ 
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
 index 5f0d4ec..85a0e77 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc

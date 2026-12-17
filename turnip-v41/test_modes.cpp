@@ -23,7 +23,51 @@ struct Pass {
    SP subpasses[1]{};
    Target attachments[3]{};
 };
+#include "er11_pool.h"
+#include <cstring>
+
+static void check_pool()
+{
+   unsigned records = 0, owners = 0;
+   for (unsigned n = 1; n <= 128; n++) {
+      for (unsigned fallback = 0; fallback < 3; fallback++) {
+         er11_rp_pool pool;
+         alignas(64) uint8_t bytes[136*64];
+         memset(bytes, 0xff, sizeof(bytes));
+         unsigned used = 0, allocations = 0;
+         uint8_t *saved[128]{};
+         for (unsigned i = 0; i < n; i++) {
+            uint8_t *p = nullptr;
+            uint64_t address = 0;
+            if (!pool.take(address, p, 64)) {
+               const unsigned count = fallback == 1 || (fallback == 2 && i%3) ? 1 : pool.slots();
+               p = bytes + used * 64;
+               address = 0x100020000ull + used * 64;
+               pool.seed(address,p,64,count);
+               used += count;
+               ++allocations;
+            }
+            assert(address == 0x100020000ull + i*64 && p == bytes + i*64);
+            saved[i] = p;
+            memset(p,int(i),64);
+         }
+         for (unsigned i=0; i<n; ++i)
+            for (unsigned j=0; j<64; ++j)
+               assert(saved[i][j]==i);
+         assert(used>=n && used-n<=7);
+         if (!fallback) {
+            assert(allocations == 1+(n+6)/8);
+            records += n;
+            owners += allocations;
+         }
+         if (fallback==1) assert(allocations == n);
+      }
+   }
+   printf("PASS 384 batch lifetimes including allocation fallback, %u slots in %u reservations without fallback\n",records,owners);
+}
+
 int main() {
+   check_pool();
    unsigned accepted=0, additional=0, checked=0, skipped=0;
    for(unsigned n=0;n<=40;++n) for(unsigned flags=0;flags<32768;++flags) {
       Pass p;
