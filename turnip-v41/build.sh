@@ -5,6 +5,8 @@ RECIPE="$(cd "$1" && pwd)"
 export MESA_COMMIT=da3f9ea9b11fc3cf1967a4893a6a78d284652d52
 export VARIANT=a8xx-patched
 export BOOST_ROOT="$ROOT"
+TURNIP_SOURCE_ID="$(cd "$ROOT" && python3 -B -c 'from performance import fingerprint; print(fingerprint())')"
+export TURNIP_SOURCE_ID
 export BOOST_OUTPUT="$ROOT/dist"
 mkdir -p "$BOOST_OUTPUT"
 test "$(git -C "$RECIPE" rev-parse HEAD)" = bd4d551b3bc41a97efe6f54c8314678f3ed32540
@@ -56,18 +58,12 @@ fade6a9370f2e970ccfc9eed03c3e0fb3e00f9f96c8ace2219b66b9e46652e2b  src/freedreno/
 ER8_INPUTS
     git apply --check "$BOOST_ROOT/er11.patch"
     git apply "$BOOST_ROOT/er11.patch"
-    cp "$BOOST_ROOT/test_er11_ir3.cpp" src/freedreno/vulkan/
+    sed -i "s/ER11_SOURCE_ID/$TURNIP_SOURCE_ID/" src/freedreno/vulkan/tu_cmd_buffer.cc
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$PWD/src/freedreno/vulkan" "$BOOST_ROOT/test_er11.cpp" -o "$BOOST_OUTPUT/test-er11"
     "$BOOST_OUTPUT/test-er11" | tee "$BOOST_OUTPUT/er11-test.txt"
     cat >> src/freedreno/vulkan/meson.build <<'MESON'
 
 if not meson.is_cross_build()
-  executable('er11_ir3', 'test_er11_ir3.cpp',
-    link_with: libfreedreno_ir3,
-    link_args: ld_args_build_id,
-    dependencies: [idep_libir3decode, idep_mesautil, idep_nir],
-    include_directories: [inc_freedreno, inc_include, inc_src],
-    build_by_default: false)
   executable('er6_nir_test', 'test_er6_nir.cpp',
     dependencies: [idep_mesautil, idep_nir],
     include_directories: [inc_include, inc_src],
@@ -85,8 +81,6 @@ MESON
     meson setup "$BOOST_OUTPUT/host-fdl" "$PWD" --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dvideo-codecs=
     ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/fdl/fd6_ssbo_equivalence
     "$BOOST_OUTPUT/host-fdl/src/freedreno/fdl/fd6_ssbo_equivalence" | tee "$BOOST_OUTPUT/fdl-equivalence.txt"
-    ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/vulkan/er11_ir3
-    "$BOOST_OUTPUT/host-fdl/src/freedreno/vulkan/er11_ir3" 2>&1 | tee "$BOOST_OUTPUT/er11-static.txt"
     ninja -C "$BOOST_OUTPUT/host-fdl" src/freedreno/vulkan/er6_nir_test
     "$BOOST_OUTPUT/host-fdl/src/freedreno/vulkan/er6_nir_test" | tee -a "$BOOST_OUTPUT/er6-test.txt"
     build_android
@@ -101,5 +95,5 @@ git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.t
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
 
-cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er11.patch,test_er11.cpp,test_er11_ir3.cpp} "$BOOST_OUTPUT/"
+cp "$ROOT"/{apply_elden.py,apply_er5.py,er_push.h,tu_elden.h,test_elden.cc,er6.patch,er6_pass.h,er6_nir.h,test_er6.cc,test_er6_nir.cpp,er8.patch,er8.h,er7_mrt.h,test_er7_mrt.cpp,test_er8.cpp,er11.patch,test_er11.cpp,performance.py,test_performance.py} "$BOOST_OUTPUT/"
 (cd "$BOOST_OUTPUT" && sha256sum -c SHA256SUMS)

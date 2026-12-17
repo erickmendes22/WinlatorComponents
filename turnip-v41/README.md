@@ -9,13 +9,29 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 * Direct dispatches with no embedded descriptor data emit constants in the
   main command stream. Identical CS driver parameters within one recording
   share an immutable upload. Every load packet and barrier is retained.
-* Eligible single-sample fragment shaders with stalls or NOPs get a second
-  post-RA schedule on compilation. Both candidates use the same NIR. Keep
-  the trial only if it reduces static cost within the resource checks in
-  er11_ir3.h. Cold shader compilation can cost more. No FPS is inferred.
-* Inspect ER11 cmd and ER11 IR3 per-thread counters. Compare repeated warm
-  runs on the same emulator version, rendering settings and route.
-  Offline A830/A840 tests exercise synthetic NIR, not game frames.
+* The alternate IR3 schedule was rejected in all 44 synthetic trials in
+  run 50004524148. The driver uses the ER8 compiler without a second trial.
+
+## Performance checks
+
+Ordinary pushes run validation only. The Android job needs a current
+performance.json and either a manual dispatch or a change to that file. Do not commit device logs. Run
+`python3 turnip-v41/performance.py LOG` locally to inspect the intervals.
+Use --export only with a matching logged source fingerprint. An independent
+pre-release benchmark can supply the same aggregate fields checked by
+performance.py. The source digest prevents reusing a previous result
+after the code changes. Never use synthetic test fixtures as evidence.
+
+The heavy-scene sample is based on the ER8 route at 720p. Use identical
+settings, the same emulator version, and the same warmed route for each
+comparison. The check requires three or more windows with at least 1,800
+draws per frame and 90 G-buffer segments per sample. A high-draw window
+missing its profile blocks approval. Every qualifying window must have
+valid samples, zero compiles, at least 60 FPS, a sampled interval at most
+16.67 ms, ordered-signal below 0.30 ms/frame and vkQueueSubmit below 90 us.
+Review frame-time tails separately. Window averages alone cannot guarantee
+that every frame meets the budget. Static counters and projections are
+insufficient for release.
 
 ## Original ER8 notes
 

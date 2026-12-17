@@ -1,4 +1,4 @@
-name: Build Turnip V41 Elden Ring ER11
+name: Turnip V41 Elden Ring validation
 on:
   push:
     branches: [turnip-v41-elden-ring-er8]
@@ -6,7 +6,35 @@ on:
 permissions:
   contents: read
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.targets.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate performance checks
+        run: |
+          python3 turnip-v41/test_performance.py
+          bash -n turnip-v41/build.sh
+      - name: Check measured heavy-scene targets for the current sources
+        id: targets
+        run: |
+          if test ! -f turnip-v41/performance.json; then
+            echo "No performance evidence. Android build skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 turnip-v41/performance.py --verify turnip-v41/performance.json
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            changed=$(git diff --name-only HEAD^ HEAD -- turnip-v41/performance.json)
+            test "$changed" = turnip-v41/performance.json || exit 0
+          fi
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
   build:
+    needs: validate
+    if: needs.validate.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -76,7 +104,5 @@ jobs:
             turnip-v41/dist/test_er8.cpp
             turnip-v41/dist/er11.patch
             turnip-v41/dist/test_er11.cpp
-            turnip-v41/dist/test_er11_ir3.cpp
             turnip-v41/dist/er11-test.txt
-            turnip-v41/dist/er11-static.txt
           if-no-files-found: error
