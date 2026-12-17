@@ -78,6 +78,14 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   and all challengers. Explicit game timestamps, preemption tracking and
   less certain modes are untouched. No VRS or precision change.
 
+## Combined replay and CPU controls
+
+See the [reproduction instructions](tests/er11/README.md) for the
+combined replay, post-RA shadow comparison and both CPU controls.
+The current estimate uses the same exposure as run 49. Across four
+windows the central active GPU savings are 0.810 to 0.880 ms.
+The queue timings receive no GPU, KGSL or ordered-signal credit.
+
 ## Offline checks
 
 The Linux artifact includes er11_ir3. With no arguments it checks generated

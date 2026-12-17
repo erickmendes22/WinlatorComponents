@@ -47,6 +47,11 @@ def verify(path):
 
 
 class Metrics(unittest.TestCase):
+    def test_saved_queue_controls(self):
+        import subprocess
+        checker = Path(__file__).resolve().parents[1]/'tests/er11/verify.py'
+        subprocess.run([sys.executable, '-B', checker], check=True)
+
     def test_counts(self):
         r = dict(case='a', old_IR3=100, new_IR3=90, old_ss_wait=5, new_ss_wait=6,
                  old_sy_wait=0, new_sy_wait=1, old_regs=7, new_regs=9,
