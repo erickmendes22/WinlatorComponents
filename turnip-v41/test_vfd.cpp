@@ -48,8 +48,9 @@ static void exercise(unsigned mode)
          }
          if (dirty) baseline+=4*bound;
       }
-      const uint32_t active = er11_active_vbs(bound, known, valid);
-      if (er11_vfd_needs_update(state, active)) {
+      const uint32_t wanted = er11_active_vbs(bound, known, valid);
+      const uint32_t active = er11_vfd_packet(state, wanted, bound);
+      if (active) {
          std::fill_n(packet,130,0xdeadbeefu);
          er11_vfd_write(packet+1,current,active,hdr);
          assert(packet[0]==0xdeadbeefu && packet[1+4*__builtin_popcount(active)]==0xdeadbeefu);
@@ -80,6 +81,20 @@ static void exercise(unsigned mode)
 int main()
 {
    for (unsigned m=0;m<4;++m) exercise(m);
+   er11_vfd_state state{0,UINT32_MAX};
+   unsigned streams=0, words=0;
+   for (unsigned draw=0;draw<100000;draw++) {
+      const unsigned wanted=1u<<(draw%32);
+      const uint32_t packet=er11_vfd_packet(state,wanted,32);
+      if (packet) {
+         ++streams;
+         words+=4*__builtin_popcount(packet);
+         state={packet,0};
+      }
+      assert((state.emitted & wanted)==wanted);
+   }
+   assert(streams==1 && words==128);
+   printf("VFD rotating layout 100000 draws streams=%u words=%u\n",streams,words);
    std::mt19937 gen(7238);
    er11_params cached = {};
    uint32_t reference[40] = {}, uploaded[40] = {};

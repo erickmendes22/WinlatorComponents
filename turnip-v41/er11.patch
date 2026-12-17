@@ -1,9 +1,9 @@
 diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
 new file mode 100644
-index 0000000..6bff239
+index 0000000..4531cd7
 --- /dev/null
 +++ b/src/freedreno/vulkan/er11.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,102 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +#include <stdint.h>
@@ -72,6 +72,18 @@ index 0000000..6bff239
 +   return (active & (~s.emitted | s.modified)) != 0;
 +}
 +
++// A layout-only expansion can otherwise ping-pong between disjoint
++// masks on every draw. Restore the dense ER8 packet once until data change.
++static inline uint32_t
++er11_vfd_packet(const er11_vfd_state &s, uint32_t active, unsigned bound)
++{
++   if (!er11_vfd_needs_update(s, active))
++      return 0;
++   if (!s.emitted || !s.modified)
++      return er11_active_vbs(bound, false, 0);
++   return active;
++}
++
 +template<class Binding, class Header>
 +static inline void
 +er11_vfd_write(uint32_t *dst, const Binding *vb, uint32_t active, Header header)
@@ -95,7 +107,7 @@ index 0000000..6bff239
 +   return const_vec4s > ubo_vec4s ? const_vec4s : ubo_vec4s;
 +}
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index 5f0d4ec..1428bdd 100644
+index 5f0d4ec..bc38fa6 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -4821,7 +4821,14 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
@@ -206,7 +218,7 @@ index 5f0d4ec..1428bdd 100644
     dwords = tu6_const_size(cmd, shared_consts, compute);
  
     if (dwords == 0)
-@@ -8938,6 +9007,42 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
+@@ -8938,6 +9007,44 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
     }
  }
  
@@ -218,9 +230,11 @@ index 5f0d4ec..1428bdd 100644
 +   static_assert(MAX_VBS <= 32);
 +   auto &s = cmd->state;
 +   const auto &dyn = cmd->vk.dynamic_graphics_state;
-+   const uint32_t active = er11_active_vbs(s.max_vbs_bound,
-+      BITSET_TEST(dyn.set, MESA_VK_DYNAMIC_VI_BINDINGS_VALID), dyn.vi_bindings_valid);
-+   if (!er11_vfd_needs_update(s.er11_vfd, active))
++   const bool known = BITSET_TEST(dyn.set, MESA_VK_DYNAMIC_VI_BINDINGS_VALID);
++   const uint32_t wanted = er11_active_vbs(s.max_vbs_bound, known,
++                                            known ? dyn.vi_bindings_valid : 0);
++   const uint32_t active = er11_vfd_packet(s.er11_vfd, wanted, s.max_vbs_bound);
++   if (!active)
 +      return VK_SUCCESS;
 +
 +   tu_draw_state state = {};
@@ -233,7 +247,7 @@ index 5f0d4ec..1428bdd 100644
 +         return result;
 +      }
 +      er11_vfd_write(mem.map, s.vb, active, [](unsigned i) {
-+         return pm4_pkt4_hdr(A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = 0).reg, 3);
++         return pm4_pkt4_hdr(pack_A6XX_VFD_VERTEX_BUFFER_BASE(i, {}).reg, 3);
 +      });
 +      state = {mem.iova, uint16_t(words), mem.writeable};
 +      s.er11_vb_streams++;
@@ -249,7 +263,7 @@ index 5f0d4ec..1428bdd 100644
  template <chip CHIP>
  static VkResult
  tu6_draw_common(struct tu_cmd_buffer *cmd,
-@@ -8957,6 +9062,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+@@ -8957,6 +9064,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
        const_cast<char *>(program->stage_blake3[MESA_SHADER_GEOMETRY]),
        const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]));
  
@@ -264,7 +278,7 @@ index 5f0d4ec..1428bdd 100644
     /* Emit state first, because it's needed for bandwidth calculations */
     uint32_t dynamic_draw_state_dirty = 0;
     if (!BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty) ||
-@@ -9380,9 +9493,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
+@@ -9380,9 +9495,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
  static bool
  tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
                                const struct ir3_driver_params_vs *params,
@@ -285,7 +299,7 @@ index 5f0d4ec..1428bdd 100644
     struct tu_cs_memory mem;
     VkResult result = tu_cs_alloc(&cmd->sub_cs, num_vec4, 4, &mem);
     if (result != VK_SUCCESS) {
-@@ -9390,7 +9513,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
+@@ -9390,7 +9515,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
        return false;
     }
  
@@ -298,7 +312,7 @@ index 5f0d4ec..1428bdd 100644
     *iova = mem.iova;
     return true;
  }
-@@ -9468,7 +9595,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+@@ -9468,7 +9597,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
        }
  
        if (need_ubo || need_consts) {
@@ -310,7 +324,7 @@ index 5f0d4ec..1428bdd 100644
              return;
           }
        }
-@@ -10291,15 +10421,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10291,15 +10423,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
  
           assert(num_consts <= dword_sizeof(driver_params));
  
@@ -342,7 +356,7 @@ index 5f0d4ec..1428bdd 100644
        } else if (direct_indirect_load) {
           iova = info->indirect;
        } else {
-@@ -10512,8 +10650,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -10512,8 +10652,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
      */
     tu_emit_cache_flush<CHIP>(cmd);
  

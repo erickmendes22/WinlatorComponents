@@ -13,8 +13,8 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   run 50004524148. The driver uses the ER8 compiler without a second trial.
 
 * A8xx defers vertex buffer packets to the next draw. It tracks changed
-  slots through partial binds, including null buffers. Only active slots
-  are encoded. An unknown input layout falls back to the dense mask.
+  slots through partial binds, including null buffers. On data changes, only active slots
+  are encoded. Initial draws, unknown layouts and layout-only expansions use the dense mask.
   Stride changes remain independent. Every new stream is immutable.
 * Direct vertex parameter uploads cover the union of the constant and UBO
   ranges. Reuse checks the exact bytes and length within a recording.
