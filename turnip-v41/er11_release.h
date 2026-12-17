@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <cassert>
+#include <atomic>
+#include <cstdint>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -64,4 +66,35 @@ er11_release_owners(Entries &entries, Mutex &mutex)
          entries[i++]->release_locked();
       } while (i < n && ++count < 16);
    }
+}
+
+// A batch may have been preempted after sampling its eviction time.
+// Do not overwrite a newer timestamp from another batch. A relaxed
+// atomic maximum is sufficient here. The release decrement protects
+// the history lifetime, and must be the last access to the record.
+static inline void
+er11_history_put(std::atomic<uint64_t> &last, std::atomic<uint32_t> &refs,
+                 uint64_t now)
+{
+   uint64_t observed = last.load(std::memory_order_relaxed);
+   while (observed < now &&
+          !last.compare_exchange_weak(observed, now, std::memory_order_relaxed)) {
+   }
+   const uint32_t before = refs.fetch_sub(1, std::memory_order_release);
+   assert(before != 0);
+   (void)before;
+}
+
+// Only for final destruction, outside the allocator lock. The clock
+// feeds the history eviction policy. GPU events and query timestamps
+// do not use this clock. Small batches retain the normal destructor.
+template <class Entries, class Clock>
+static inline void
+er11_drop_history(Entries &entries, Clock clock)
+{
+   if (entries.size() < 8)
+      return;
+   const uint64_t now = clock();
+   for (size_t i = 0; i < entries.size(); ++i)
+      entries[i]->history.put(now);
 }

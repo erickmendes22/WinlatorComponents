@@ -1,7 +1,6 @@
 # Reproducing the ER11 host tests
 
-The files in this directory do not
-change the Android gate. Use Linux x86-64, Python 3.12 and GCC with C++17.
+The files in this directory do not change the Android gate. Use Linux x86-64, Python 3.12 and GCC with C++17.
 Run commands from the repository root. No game inputs belong in CI or Git.
 
 ```sh
@@ -9,11 +8,16 @@ V=turnip-v41/validation
 python3 -B "$V/check.py"
 g++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread "$V/queue.cpp" -o /tmp/er11-queue
 /tmp/er11-queue > /tmp/er11-queue.csv
+/tmp/er11-queue --paged > /tmp/er11-paged.csv
 ```
 
 The reconstructed two-thread test has one outstanding request. A worker
 creates and destroys one shared batch per request. It uses either individual
 allocations with per-owner locks or er11_entries and er11_release_owners.
+With --paged both sides use the same pages and owner locks. The only
+change is release of the history handles. For at least eight entries,
+the candidate reads the eviction clock once and updates the last-use
+timestamp with a relaxed atomic maximum before each release decrement.
 Each eighth record owns a simulated allocation. Single-entry batches use
 the destructor fallback. The CSV reports worker CPU inside the batch and
 end-to-end round-trip wall time in microseconds per request. They overlap.

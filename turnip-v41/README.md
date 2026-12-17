@@ -40,6 +40,9 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 * On final destruction of an autotune batch, up to 16 entries share one
   allocator lock. GPU completion, reusable command buffers and timing queries
   retain the same lifetime. History and heap cleanup stay outside this lock.
+  On A8xx, batches of at least eight records use one monotonic clock
+  sample for history eviction. Entries released together can tie in
+  eviction order. Each history reference still gets a release decrement.
 
 * A8xx defers vertex buffer packets to the next draw. It tracks changed
   slots through partial binds, including null buffers. On data changes, only active slots

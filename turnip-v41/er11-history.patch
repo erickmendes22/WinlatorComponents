@@ -1,0 +1,33 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -507,4 +507,5 @@
+    }
+
++   void put(uint64_t now);
+    ~rp_history_handle();
+ };
+@@ -845,6 +846,8 @@
+    // inactive batch beyond fence completion. Do not free it on submit.
+    auto *device = preempt_latency.device;
+-   if (entries.size() > 1 && device->physical_device->info->chip == 8)
++   if (entries.size() > 1 && device->physical_device->info->chip == 8) {
+       er11_release_owners(entries, device->autotune->suballoc_mutex);
++      er11_drop_history(entries, [] { return os_time_get_nano(); });
++   }
+ }
+
+@@ -1438,4 +1441,13 @@
+    }
+ };
++
++void
++tu_autotune::rp_history_handle::put(uint64_t now)
++{
++   auto *h = history;
++   history = nullptr;
++   if (h)
++      er11_history_put(h->last_use_ts, h->refcount, now);
++}
+
+ tu_autotune::rp_history_handle::~rp_history_handle()

@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <thread>
 #include <time.h>
@@ -26,12 +27,26 @@ struct State {
    History history[32];
    uint64_t released = 0, total = 0;
 };
+struct Handle {
+   History *h;
+   void put(uint64_t now) {
+      auto *p = h;
+      h = nullptr;
+      if (p) er11_history_put(p->last, p->refs, now);
+   }
+   ~Handle() {
+      if (!h) return;
+      h->last.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+      if (!h->refs.fetch_sub(1, std::memory_order_release)) std::abort();
+   }
+};
 struct Entry {
+   Handle history;
    State &state;
    unsigned id;
    bool owner;
    char payload[64];
-   Entry(State &s, unsigned i) : state(s), id(i), owner(i % 8 == 0) {
+   Entry(State &s, unsigned i) : history{&s.history[i % 32]}, state(s), id(i), owner(i % 8 == 0) {
       state.history[i % 32].refs.fetch_add(1, std::memory_order_relaxed);
    }
    Entry(const Entry &) = delete;
@@ -47,29 +62,29 @@ struct Entry {
          std::scoped_lock lock(state.allocator);
          release_locked();
       }
-      auto &h = state.history[id % 32];
-      h.last.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
-      if (!h.refs.fetch_sub(1, std::memory_order_release)) std::abort();
    }
 };
 
-template<bool Paged> struct Batch {
+template<unsigned Mode> struct Batch {
    State &state;
-   std::conditional_t<Paged, er11_entries<Entry>, std::vector<std::unique_ptr<Entry>>> entries;
+   std::conditional_t<(Mode != 0), er11_entries<Entry>, std::vector<std::unique_ptr<Entry>>> entries;
    Batch(State &s, unsigned n) : state(s) {
       for (unsigned i = 0; i < n; ++i) {
-         if constexpr (Paged) entries.add(s, i);
+         if constexpr (Mode != 0) entries.add(s, i);
          else entries.emplace_back(std::make_unique<Entry>(s, i));
       }
    }
    ~Batch() {
-      if constexpr (Paged)
+      if constexpr (Mode != 0) {
          if (entries.size() > 1) er11_release_owners(entries, state.allocator);
+      }
+      if constexpr (Mode == 2)
+         er11_drop_history(entries, [] { return Clock::now().time_since_epoch().count(); });
    }
 };
 
 struct Timings { double cpu, elapsed; uint64_t checksum; };
-template<bool Paged> static Timings run(unsigned n, unsigned loops) {
+template<unsigned Mode> static Timings run(unsigned n, unsigned loops) {
    std::mutex mutex;
    std::condition_variable cv;
    State s;
@@ -83,7 +98,7 @@ template<bool Paged> static Timings run(unsigned n, unsigned loops) {
          lock.unlock();
          const auto start = cpu_ns();
          {
-            auto batch = std::make_shared<Batch<Paged>>(s, n);
+            auto batch = std::make_shared<Batch<Mode>>(s, n);
             if (batch->entries.size() != n || batch->entries[n-1]->id != n-1) std::abort();
          }
          if (j > warm) cpu += cpu_ns() - start;
@@ -109,17 +124,22 @@ template<bool Paged> static Timings run(unsigned n, unsigned loops) {
    for (auto &h : s.history) if (h.refs.load()) std::abort();
    return {cpu / (1000. * loops), std::chrono::duration<double,std::micro>(end-begin).count()/loops, s.total};
 }
-int main() {
+int main(int argc, char **argv) {
+   // No argument compares individual allocation to the current path.
+   // A second run with --paged isolates the batch clock change.
+   if (argc > 2 || (argc == 2 && std::strcmp(argv[1], "--paged"))) return 2;
+   const bool paged = argc == 2;
    std::puts("n,round,first,loops,old_cpu_us,new_cpu_us,old_rtt_us,new_rtt_us,checksum");
    for (unsigned n : {1u,8u,32u,128u,256u}) {
       const unsigned loops = 2048;
       for (unsigned r = 0; r < 5; ++r) {
          Timings a, b;
-         if (r & 1) { b = run<true>(n,loops); a = run<false>(n,loops); }
-         else { a = run<false>(n,loops); b = run<true>(n,loops); }
+         const auto base = paged ? run<1> : run<0>;
+         if (r & 1) { b = run<2>(n,loops); a = base(n,loops); }
+         else { a = base(n,loops); b = run<2>(n,loops); }
          if (a.checksum != b.checksum) return 1;
          std::printf("%u,%u,%s,%u,%.4f,%.4f,%.4f,%.4f,%llu\n",n,r+1,
-                     r&1 ? "paged" : "single",loops,a.cpu,b.cpu,a.elapsed,b.elapsed,
+                     r&1 ? "batch" : (paged ? "paged" : "single"),loops,a.cpu,b.cpu,a.elapsed,b.elapsed,
                      static_cast<unsigned long long>(a.checksum));
       }
    }

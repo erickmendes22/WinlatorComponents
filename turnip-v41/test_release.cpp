@@ -8,6 +8,7 @@
 #include <memory>
 #include <random>
 #include <vector>
+#include <thread>
 #include "er11_release.h"
 
 struct Guard {
@@ -117,8 +118,58 @@ static void check_entries()
    }
 }
 
+static void check_history_clock()
+{
+   struct Handle {
+      HistoryTest *h = nullptr;
+      void put(uint64_t now) {
+         auto *p = h;
+         h = nullptr;
+         if (p)
+            er11_history_put(p->last_use, p->refs, now);
+      }
+      ~Handle() { put(10); }
+   };
+   struct Row { Handle history; };
+   for (unsigned n = 0; n <= 513; ++n) {
+      HistoryTest h[3];
+      h[1].last_use = 200;
+      unsigned calls = 0;
+      {
+         er11_entries<Row> rows;
+         for (unsigned j = 0; j < n; ++j) {
+            Row *row = rows.add();
+            if (j % 5 == 0) continue;
+            row->history.h = &h[j % 3];
+            ++h[j % 3].refs;
+         }
+         er11_drop_history(rows, [&] { ++calls; return 100; });
+         assert(calls == unsigned(n >= 8));
+         if (n >= 8) {
+            for (auto &v : h) assert(!v.refs);
+            assert(h[0].last_use == 100 && h[2].last_use == 100);
+         }
+      }
+      for (auto &v : h) assert(!v.refs);
+      assert(h[1].last_use == 200);
+   }
+   HistoryTest concurrent;
+   concurrent.refs = 4 * 8192;
+   std::thread workers[4];
+   for (unsigned i = 0; i < 4; ++i) {
+      workers[i] = std::thread([&,i] {
+         for (unsigned j = 0; j < 8192; ++j)
+            er11_history_put(concurrent.last_use, concurrent.refs, 1 + 4*j + i);
+      });
+   }
+   for (auto &w : workers) w.join();
+   assert(!concurrent.refs && concurrent.last_use == 4 * 8192);
+   printf("PASS 514 history batches and 32768 concurrent drops\n");
+}
+
 int main()
 {
+   check_history_clock();
    check_entries();
    std::mt19937 gen(7501);
    unsigned locks=0, refs=0;
