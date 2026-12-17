@@ -1,0 +1,42 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 6556f7f..8c20629 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -10,2 +10,3 @@
+ #include "tu_autotune.h"
++#include "er11_release.h"
+
+@@ -539,7 +540,19 @@ struct tu_autotune::rp_entry {
+
++   bool owns_memory() const { return map && bo.bo; }
++
++   void release_locked()
++   {
++      if (!owns_memory())
++         return;
++      tu_suballoc_bo_free(&device->autotune->suballoc, &bo);
++      // tu_suballoc_bo_free may transfer the last ref to cached_bo.
++      bo.bo = nullptr;
++      map = nullptr;
++   }
++
+    ~rp_entry()
+    {
+-      if (map && bo.bo) {
++      if (owns_memory()) {
+          std::scoped_lock lock(device->autotune->suballoc_mutex);
+-         tu_suballoc_bo_free(&device->autotune->suballoc, &bo);
++         release_locked();
+       }
+@@ -829,2 +842,11 @@ tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track
+
++tu_autotune::rp_entry_batch::~rp_entry_batch()
++{
++   // Last shared owner only. A reusable command buffer may retain an
++   // inactive batch beyond fence completion. Do not free it on submit.
++   auto *device = preempt_latency.device;
++   if (entries.size() > 1 && device->physical_device->info->chip == 8)
++      er11_release_owners(entries, device->autotune->suballoc_mutex);
++}
++
+ bool
