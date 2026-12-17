@@ -1,7 +1,7 @@
 # Turnip V41 Elden Ring ER11
 
 Reconstructed from ER8 build 23 (0bc216af9ac2846bd6b539c310a0cfee1edee306).
-The recipe checks SHA-256 of the ER8 inputs before applying er11.patch.
+The recipe verifies the ER8 inputs before applying the ER11, release and export patches.
 ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
 
 * A8xx directly packs the five graphics set-zero dwords including invalidation.
@@ -10,7 +10,19 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   main command stream. Identical CS driver parameters within one recording
   share an immutable upload. Every load packet and barrier is retained.
 * The alternate IR3 schedule was rejected in all 44 synthetic trials in
-  run 50004524148. The driver uses the ER8 compiler without a second trial.
+  run 50004524148. The driver compiles each variant once.
+* A840 (0x44050a31) has an optional FP32 export pass for the single-sample,
+  unblended, normalized 3+2 G-buffer. After scalarization it folds NaN-to-zero
+  selects into saturation on live color lanes. It checks actual output uses
+  to preserve reads and shared values. Compact cutouts can use Mesa value
+  numbering on repeated texture bindings and late ALU selection on short
+  conditionals. The A830 retains its existing export path because the offline
+  issue-plus-stall cost rose in five secondary cases.
+* Fixed-offset SSBO reads retain ER8 vectorization. Combining separated
+  constant loads competed with contiguous vec4 runs and could add a load.
+* On final destruction of an autotune batch, up to 16 entries share one
+  allocator lock. GPU completion, reusable command buffers and timing queries
+  retain the same lifetime. History and heap cleanup stay outside this lock.
 
 * A8xx defers vertex buffer packets to the next draw. It tracks changed
   slots through partial binds, including null buffers. On data changes, only active slots
@@ -41,10 +53,32 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   and all challengers. Explicit game timestamps, preemption tracking and
   less certain modes are untouched. No VRS or precision change.
 
+## Offline checks
+
+The Linux host artifact contains er11_ir3, a local test executable. Running
+it without arguments checks generated NIR and compiles synthetic cases for
+A830 and A840. Passing trusted fragment SPIR-V files as arguments compares
+the two export paths for A840 with identical resource lowering. This fixture
+assumes set zero, individual read-only SSBOs and separate textures/samplers.
+It does not execute the game or recreate the entire Vulkan pipeline. Keep
+input files local. The static host archive supports relinking the same
+fixture with ER8 ir3_nir.c to isolate vectorization changes.
+
+The local A840 comparison against the ER8 compiler covered 205 matching
+fragment permutations. Sixteen reduced IR3 instruction slots and the
+remaining 189 had identical counts. Across the four timed labels the sum
+fell from 1194 to 1050 slots and the soft delay estimate from 407 to 327.
+These totals weight each shader once. The projection instead uses the four
+separate label times in each reference window. It credits the smaller of
+the fractional slot reduction and the reduction including modeled delays.
+The central scenario assumes half of label time responds proportionally.
+The zero and full exposure scenarios show sensitivity to that assumption.
+
 ## Before packaging
 
 Run python3 turnip-v41/estimate.py for the ER8 workload projection.
-The central scenario must reach 60 FPS and at most 16.67 ms sampled
+The central scenario requires a positive CPU saving, at least 1 ms less
+active GPU work per frame, 60 FPS and at most 16.67 ms sampled
 interval, below 0.30 ms ordered signal and below 90 us per submission
 in the heavy reference windows. The low and high scenarios are sensitivity
 checks. The model prints the current source digest and recomputes on

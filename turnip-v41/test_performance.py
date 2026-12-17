@@ -58,6 +58,17 @@ class Projection(unittest.TestCase):
                 self.assertEqual(row['ordered_ms'],w.ordered)
                 self.assertEqual(row['submit_us'],w.submit)
 
+    def test_ir3_work(self):
+        from estimate import BASE, LABEL_MS, REDUCTIONS, work_fraction, export_work
+        self.assertEqual(len(BASE),len(LABEL_MS))
+        self.assertEqual(len(REDUCTIONS),4)
+        for w in BASE:
+            self.assertTrue(0 < export_work(w) < w.demote_labels)
+        self.assertEqual(work_fraction((90,80),(15,26),(32,32)),0)
+        self.assertEqual(work_fraction((90,80),(15,10),(32,24)),0)
+        self.assertEqual(work_fraction((90,95),(50,0),(32,32)),0)
+        self.assertAlmostEqual(work_fraction((100,90),(10,0),(32,32)),.1)
+
     def test_estimate_release(self):
         from estimate import BASE, meets
         row=dict(display_ms=16.66,interval_ms=16.67,ordered_ms=.29,submit_us=89,gpu_active_saved_ms=1.,cpu_raw=.01)

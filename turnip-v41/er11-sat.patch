@@ -13,15 +13,18 @@ index 132629e..584a8f1 100644
 
     unsigned byte_size = bit_size / 8;
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
-index e138ad2..4406488 100644
+index e138ad2..9b7dea3 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
 +++ b/src/freedreno/vulkan/tu_pipeline.cc
-@@ -2020,4 +2020,13 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+@@ -2020,4 +2020,16 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
            (!g.fsr || vk_fragment_shading_rate_is_disabled(g.fsr))) {
           fs.er6_single = true;
 +         // Bake only immutable conversion state into the shader cache key.
 +         // A dynamic write mask does not change the conversion of live lanes.
++         // The A830 trial lost issue slots to SS/SY stalls in five
++         // secondary cutouts. Enable only the tested A840 chip ID.
 +         fs.er11_sat_exports =
++            chip_id == 0x44050a31 &&
 +            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_BLEND_ENABLES) &&
 +            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_CB_LOGIC_OP_ENABLE) &&
 +            !BITSET_TEST(g.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP) &&
