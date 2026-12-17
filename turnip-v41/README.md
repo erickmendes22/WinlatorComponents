@@ -1,49 +1,41 @@
-# Turnip V41 Elden Ring ER9 candidate
+# Turnip V41 Elden Ring ER10
 
-Changes against ER8, commit 0bc216af9ac2846bd6b539c310a0cfee1edee306.
-The build remains on turnip-v41-elden-ring-er8. This candidate passed the host replay and synthetic scenario threshold.
-Actual GPU time, wait duration and image quality require Android testing.
+Android A8xx build on top of ER9 (6f2a6a8), pinned Mesa da3f9ea.
+Use the two-file install ZIP. The separate source artifact contains
+the base archive, combined Mesa diff, recipe, tests and checksums.
 
-* A8xx push templates can write the final allocation when every byte is
-  covered in order. Storage buffers can use two descriptors. Uniform
-  buffers retain the original flat encoder. Partial updates keep the
-  earlier contents, including after a completed direct push.
-* Prepack immutable graphics groups using the normal Mesa encoder. Match
-  complete register sequences at creation. Hash collisions only evict an
-  entry and no ID is reused. Omit repeated identical register groups or
-  unused HS/DS/GS placeholders in eligible primary render passes.
-  Only retain a program across a direct draw with identical VS, binning
-  VS, FS, VPC and configuration and no intervening command. Full restores,
-  real stage changes, descriptor updates and invalidations remain.
-* The ER9 thread line includes immutable, reg-words and programs. These
-  count matching groups, their payload words and complete program reuses.
-  groups-skipped separately counts placeholder and empty state elision.
-* Nonblocking KGSL polls can reuse a confirmed completed timestamp in the
-  same live queue context. No wait on pending work is shortened. Each new
-  context starts with an empty cache. Disable the cache before wraparound.
-* No VRS override or change to shaders, resolution, precision, depth tests,
-  barriers, or sampling policy.
+## ER10 decisions
 
-The ER9 thread counters show direct pushes, fallbacks, bytes written directly
-and additional groups omitted. Each group is three command dwords. The
-retired-poll-hits counter measures repeated polls answered from cached
-retirement. Counters are per thread. They cannot be converted directly to
-milliseconds.
+* Keep ER4 and ER6 direct rendering hits. Only extend their misses.
+  Match actual view formats and sizes, including D32S8 paired with two
+  B10G11R11 colors and the six-image G-buffer. Limit additions to 32
+  draws (G-buffer), 16 (dual HDR) or 48 (stored D16 atlas subrect up
+  to 2048 squared). Exclude clears, real resolves, feedback, multiple
+  views and latency overrides. Dynamic rendering reserves unused resolve
+  slots. Count only entries with real attachments.
+* Use static channel masks and unused locations in the pipeline cache key.
+  Preserve alpha when blending. Keep the existing 1x sample lowering and
+  use Mesa's control-flow and dependency checks for conditional discards.
+  Only request extra mediump packing for complete unblended RGBA8 UNORM
+  exports with exact half-representable values. Check halfOutputs on
+  merged-register devices, where max_half_reg alone is misleading.
+* Deduplicate identical translations of adjacent buffer barrier scopes
+  within the same dependency. All stage waits, pending flushes, image
+  barriers, timestamps and dispatches remain. A standalone timestamp
+  can preserve the previous compute bind snapshot in the same stream.
+* Reuse confirmed retirement for timed waits on the same live KGSL
+  context, with the ER9 wrap guard. No additional polling. Earlier
+  ordered-signal times include sleep and cannot be added to GPU time.
 
-The existing build script applies er9.patch after er8.patch and header
-installation. It replays the ER8 and ER9 tests against the patched headers.
-Use bench_er9.cpp to compare host writes with cached RAM and model encoders.
-Keep Android validation separate. Check cold start, warm runs, scene changes,
-shadows, particles and save transitions. For paired tests keep resolution,
-device, game build, save and camera path fixed and alternate run order.
-Report active GPU time and inter-submit gaps separately.
+## Validation
 
-## Synthetic testing
-
-The host replay extracts both bind paths with stand-in BO addresses.
-It checks state and packet lengths after 200,000 transitions. The
-synthetic time estimate varies the fraction of graphics time on command
-processing, payload sizes, indirect-buffer costs, and effective coverage.
-The projected gain varies significantly with those assumptions. The
-benchmark is not a hardware timing or a guarantee of frame-rate changes.
-The KGSL test distinguishes repeat polls from waits on unfinished work.
+The workflow applies er10.patch after the ER9 source and ER6 NIR fixtures
+are installed. It runs the driver policy, descriptor, packet and real
+Mesa NIR tests before Android packaging. No device FPS is predicted by
+the host tests. ER10 extra SYSMEM counts only additional decisions.
+ER10 FS reports modified shaders, trimmed stores, exact output hints
+and selected branches. The counters are per thread. A zero is valid.
+Compare the same warm save, device, patch set and path in alternating
+order. Check shadows, vegetation, color edges and post-processing.
+Separate inter-submit gaps from sampled GPU work and measure FPS
+from frame stats. Compare similar draws, binds and segments per frame.
