@@ -1,0 +1,48 @@
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -1900,6 +1900,7 @@
+    if (so->shader_options.shadow_samples == 2 && er13_shadow(s)) {
+       OPT(s, nir_opt_move, nir_move_comparisons);
+       so->shader_options.shadow_samples = ER13_SHADOW_BOOL;
++      OPT(s, er14_shadow_polarity);
+    }
+    if (so->shader_options.cutout_samples == 2 && er13_normalizations(s)) {
+       OPT(s, nir_opt_sink, nir_move_load_input);
+@@ -1907,6 +1908,10 @@
+    }
+    if (so->shader_options.cutout_samples == 3 && er13_vector_chain(s))
+       so->shader_options.cutout_samples = ER13_VECTOR_CHAIN;
++   if ((so->shader_options.cutout_samples == 4 ||
++        so->shader_options.cutout_samples == ER13_VECTOR_CHAIN) &&
++       er14_balance_mask(s))
++      so->shader_options.cutout_samples = ER14_BALANCED_MASK;
+
+    if (ir3_shader_debug & IR3_DBG_DISASM) {
+       mesa_logi("----------------------");
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -295,7 +295,8 @@
+       const unsigned cutout = ctx->v->shader_options.cutout_samples;
+       if (cutout == 2)
+          break;
+-      if ((cutout == ER13_SUNK_INPUTS || cutout == 4 || cutout == ER13_VECTOR_CHAIN) &&
++      if ((cutout == ER13_SUNK_INPUTS || cutout == 4 ||
++           cutout == ER13_VECTOR_CHAIN || cutout == ER14_BALANCED_MASK) &&
+           (is_sy_producer(n->instr) ? !bd->sy_delay : !bd->ss_delay))
+          continue;
+       if (!(is_ss_producer(n->instr) || is_sy_producer(n->instr)))
+@@ -621,6 +622,14 @@
+          ss_delay = soft_ss_delay(n->instr);
+       }
+
++      /* Only change critical path ranking. Leave actual node delays,
++       * synchronization, legalizer and shader statistics untouched. */
++      if (ctx->v->shader_options.cutout_samples == ER14_BALANCED_MASK) {
++         if (sy_delay)
++            sy_delay = 30;
++         if (ss_delay)
++            ss_delay = 6;
++      }
+       delay = MAX3(delay, sy_delay, ss_delay);
+       max_delay = MAX2(child->max_delay + delay, max_delay);
+    }

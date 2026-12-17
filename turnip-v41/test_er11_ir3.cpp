@@ -474,6 +474,77 @@ static void check_shadow_bool(ir3_compiler *c)
    }
 }
 
+static void check_er14(ir3_compiler *c)
+{
+   for (unsigned mode = 0; mode < 8; ++mode) {
+      auto b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                              ir3_get_compiler_options(c),"shadow polarity");
+      auto *s = b.shader;
+      auto *pos = nir_load_frag_coord(&b);
+      auto *test = nir_ine_imm(&b, nir_channel(&b, pos, 0), 0);
+      auto *value = nir_ine_imm(&b, nir_channel(&b, pos, 1), 0);
+      auto *branch = nir_push_if(&b, test);
+      auto *a = mode == 2 ? value : nir_inot(&b, value);
+      nir_push_else(&b, branch);
+      auto *other = mode == 3 ? test : nir_imm_bool(&b, mode == 1);
+      nir_pop_if(&b, branch);
+      auto *v = nir_if_phi(&b, a, other);
+      auto *cond = mode == 4 ? v : nir_inot(&b, v);
+      if (mode == 5) nir_demote_if(&b, v);
+      if (mode == 6) nir_demote_if(&b, cond);
+      nir_demote_if(&b, cond);
+      s->info.fs.uses_discard = true;
+      s->info.outputs_written = mode == 7 ? 1 : 0;
+      nir_validate_shader(s, "before shadow polarity");
+      REQUIRE(er14_shadow_polarity(s) == (mode < 2));
+      REQUIRE(!er14_shadow_polarity(s));
+      nir_validate_shader(s, "after shadow polarity");
+      ralloc_free(s);
+   }
+
+   for (unsigned mode = 0; mode < 8; ++mode) {
+      auto b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                              ir3_get_compiler_options(c),"mask balance");
+      auto *s = b.shader;
+      auto *pos = nir_load_frag_coord(&b);
+      auto *x = nir_channel(&b,pos,0);
+      auto *y = nir_channel(&b,pos,1);
+      auto *z = nir_channel(&b,pos,2);
+      if (mode != 1) {
+         auto *t = nir_tex_instr_create(s,1);
+         t->op = nir_texop_tex;
+         t->sampler_dim = GLSL_SAMPLER_DIM_2D;
+         t->dest_type = nir_type_float32;
+         t->coord_components = 2;
+         t->src[0].src_type = nir_tex_src_coord;
+         t->src[0].src = nir_src_for_ssa(nir_trim_vector(&b,pos,2));
+         nir_def_init(&t->instr,&t->def,4,32);
+         nir_builder_instr_insert(&b,&t->instr);
+      }
+      auto *root = mode == 2 ? x : nir_fsqrt(&b,x);
+      auto *first = nir_push_if(&b,nir_flt(&b,root,y));
+      auto *p = nir_flt(&b,x,z);
+      auto *q = nir_flt(&b,y,z);
+      auto *u = nir_flt(&b,x,y);
+      auto *a = mode == 3 ? q : nir_iand(&b,p,q);
+      auto *last = mode == 4 ? u : nir_inot(&b,u);
+      auto *pair = nir_ior(&b,p,last);
+      if (mode == 5) nir_demote_if(&b,pair);
+      auto *condition = nir_ior(&b,a,pair);
+      auto *inner = nir_push_if(&b,nir_inot(&b,condition));
+      nir_pop_if(&b,inner);
+      nir_demote_if(&b,condition);
+      nir_pop_if(&b,first);
+      s->info.fs.uses_discard = mode != 6;
+      s->info.writes_memory = mode == 7;
+      nir_validate_shader(s,"before mask balance");
+      REQUIRE(er14_balance_mask(s) == (mode == 0));
+      REQUIRE(!er14_balance_mask(s));
+      nir_validate_shader(s,"after mask balance");
+      ralloc_free(s);
+   }
+}
+
 int main(int argc, char **argv)
 {
    setbuf(stdout,nullptr);
@@ -493,7 +564,7 @@ int main(int argc, char **argv)
       const auto *info=fd_dev_info_raw(&id);
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
-      if (argc==1) { check_budget(c); check_tail(c); check_address(c); check_shadow_bool(c); }
+      if (argc==1) { check_budget(c); check_tail(c); check_address(c); check_shadow_bool(c); check_er14(c); }
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen) {

@@ -1,0 +1,98 @@
+{
+  "source": "856cc34099c0bd45a799ea90fd472e4473c33ca024d5107b8c7700ec60ea3f7b",
+  "reference": "ER12",
+  "compiler": {
+    "pairs_gbuffer": {
+      "cases": 252,
+      "shorter": 13,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        86632,
+        86404
+      ],
+      "waits": [
+        15667,
+        15557
+      ],
+      "preamble_up": 2,
+      "changed": 13
+    },
+    "pairs_d16": {
+      "cases": 50,
+      "shorter": 19,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        8443,
+        8339
+      ],
+      "waits": [
+        3885,
+        3804
+      ],
+      "preamble_up": 0,
+      "changed": 19
+    },
+    "single_gbuffer": {
+      "cases": 205,
+      "shorter": 9,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        68859,
+        68669
+      ],
+      "waits": [
+        12907,
+        12776
+      ],
+      "preamble_up": 2,
+      "changed": 9
+    },
+    "single_zero_color": {
+      "cases": 47,
+      "shorter": 14,
+      "longer": 0,
+      "more_wait": 0,
+      "more_slots_plus_wait": 0,
+      "more_regs": 0,
+      "fewer_waves": 0,
+      "more_spill": 0,
+      "slots": [
+        7457,
+        7398
+      ],
+      "waits": [
+        3421,
+        3397
+      ],
+      "preamble_up": 0,
+      "changed": 14
+    }
+  },
+  "replay_passed": true,
+  "wait_reduction": true,
+  "cpu_gain_preserved": null,
+  "projection": {
+    "gbuffer": 0.10383641524738958,
+    "d16": 0.03040311986863711,
+    "matched_ms": 5.075633333333333,
+    "changed_ms": 3.5399666666666665,
+    "windows": 30,
+    "full_exposure_ms": 0.13423953511602668
+  },
+  "fragment_projection_ms": 0.06711976755801334
+}
