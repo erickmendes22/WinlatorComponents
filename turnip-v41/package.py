@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 import json, sys, zipfile, hashlib, struct
 from pathlib import Path
-recipe, out = map(Path,sys.argv[1:])
+profile = sys.argv[3:] == ['--profile']
+recipe, out = map(Path,sys.argv[1:3])
 candidates = list(recipe.rglob("Turnip_*A8xx-Patched.zip"))
 assert len(candidates)==1, candidates
 with zipfile.ZipFile(candidates[0]) as z:
@@ -22,7 +23,11 @@ assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER1
 meta["packageVersion"] = "ER15"
 meta["name"] = "Turnip V41 Elden Ring ER15"
 meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER15 for A8xx: Command allocation and confirmed KGSL polls. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
-target = out / "Turnip_V41_Elden_Ring_ER11.zip"
+if profile:
+    assert b"ER16 profile tiles=" in binary
+    meta.update(packageVersion="ER16-profile", name="Turnip V41 Elden Ring ER16 Profile",
+                description="Diagnostic only. Mesa da3f9ea A8xx ER15 + exact tile reuse with per-thread counters. No performance target certified.")
+target = out / ("Turnip_V41_Elden_Ring_ER16-profile.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)

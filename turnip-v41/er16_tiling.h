@@ -2,6 +2,9 @@
 #pragma once
 
 #include <array>
+#ifdef ER16_PROFILE
+#include <cstdio>
+#endif
 #include <cstdint>
 
 // Exact value cache. No device/render-pass pointers, shared state, or allocations.
@@ -19,7 +22,7 @@ struct TileKey {
    unsigned index() const {
       uint32_t h = (width * 0x9e3779b1u) ^ (height * 0x85ebca77u) ^
                    (full_pixels * 0xc2b2ae3du) ^ (avoid_pixels * 0x27d4eb2fu);
-      return (h ^ (h >> 11) ^ (h >> 22)) & 15;
+      return (h ^ (h >> 11) ^ (h >> 22)) & 31;
    }
 };
 
@@ -30,11 +33,20 @@ struct TileCache {
       bool valid{};
       std::array<T, N> layouts{};
    };
-   Entry slots[16]{};
+   Entry slots[32]{};
 
    bool get(const TileKey &key, T *out) const {
       const auto &e = slots[key.index()];
-      if (!e.valid || !(e.key == key))
+      const bool hit = e.valid && e.key == key;
+#ifdef ER16_PROFILE
+      static thread_local unsigned probes, hits;
+      hits += unsigned(hit);
+      if (++probes == 65536) {
+         std::fprintf(stderr, "ER16 profile tiles=%u hits=%u misses=%u\n", probes, hits, probes-hits);
+         probes = hits = 0;
+      }
+#endif
+      if (!hit)
          return false;
       for (unsigned i = 0; i < N; ++i)
          out[i] = e.layouts[i];

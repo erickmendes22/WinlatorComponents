@@ -13,6 +13,7 @@ test "$(git -C "$RECIPE" rev-parse HEAD)" = bd4d551b3bc41a97efe6f54c8314678f3ed3
 MODE="${2:-release}"
 case "$MODE" in
     --host-tests) ;;
+    --profile) export ER16_DIAGNOSTIC=1 ;;
     release) python3 "$ROOT/estimate.py" --release ;;
     *) exit 2 ;;
 esac
@@ -86,6 +87,9 @@ ER8_INPUTS
     git apply "$BOOST_ROOT/er15.patch"
     git apply "$BOOST_ROOT/er16-tiling.patch"
     cp "$BOOST_ROOT/er16_tiling.h" src/freedreno/vulkan/
+    if [[ "${ER16_DIAGNOSTIC:-0}" == 1 ]]; then
+        sed -i '1i#define ER16_PROFILE 1' src/freedreno/vulkan/er16_tiling.h
+    fi
     python3 -B "$BOOST_ROOT/test_er16_tiles.py" "$PWD" --sanitize
     python3 -B "$BOOST_ROOT/test_er16_tiles.py" "$PWD" | tee "$BOOST_OUTPUT/tiles16.txt"
     cp "$BOOST_ROOT"/{er15.h,er15_poll.h} src/freedreno/vulkan/
@@ -176,7 +180,7 @@ if [[ "$MODE" == --host-tests ]]; then
     test -z "$(find "$RECIPE/turnip_workdir" "$BOOST_OUTPUT" -name 'libvulkan_freedreno.so' -o -name 'Turnip*.zip')"
     exit 0
 fi
-python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT"
+python3 "$ROOT/package.py" "$RECIPE/turnip_workdir" "$BOOST_OUTPUT" "$MODE"
 git -C "$RECIPE" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/recipe-original.tar.gz"
 git -C "$RECIPE/turnip_workdir/mesa" archive --format=tar.gz HEAD > "$BOOST_OUTPUT/mesa-base.tar.gz"
 cp "$ROOT/apply_a7xx.py" "$ROOT/build.sh" "$ROOT/package.py" "$ROOT/README.md" "$ROOT/tu_gen78_r6.h" "$ROOT/test_r6.cc" "$ROOT/fd6_ssbo_equivalence_test.cc" "$ROOT/r6.patch" "$ROOT/r8.patch" "$ROOT/tu_gen78_r8.h" "$ROOT/apply_r8.py" "$ROOT/test_r8.cc" "$BOOST_OUTPUT/"
