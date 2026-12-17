@@ -1,0 +1,28 @@
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -1363,5 +1363,5 @@
+    ctx->ir = ir;
+    ctx->compiler = ir->compiler;
+-   ctx->cutout = cutout_samples != 0;
++   ctx->cutout = cutout_samples >= 3;
+
+    foreach_block (block, &ir->block_list) {
+diff --git a/src/freedreno/ir3/ir3_postsched.c b/src/freedreno/ir3/ir3_postsched.c
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -274,4 +274,7 @@
+    }
+
++   /* For two-sample cutouts keep the original predicate and let
++    * ready ALU compete with SFU and TEX by critical path. The general
++    * list below still accounts for hard and soft delays. */
+    /* Next prioritize expensive instructions: */
+    foreach_sched_node (n, &ctx->dag->heads) {
+@@ -281,4 +284,6 @@
+          continue;
+
++      if (ctx->v->shader_options.cutout_samples == 2)
++         break;
+       if (!(is_ss_producer(n->instr) || is_sy_producer(n->instr)))
+          continue;

@@ -272,7 +272,7 @@ er11_split_tail(nir_shader *s, unsigned *scheduled_samples)
          }
       }
    }
-   if (samples < 3 || !kill)
+   if (samples < 2 || !kill)
       return false;
 
    auto *merge = kill->instr.block;
@@ -309,6 +309,14 @@ er11_split_tail(nir_shader *s, unsigned *scheduled_samples)
    if (!inner || inner->type != nir_cf_node_if ||
        nir_cf_node_as_if(inner)->condition.ssa != keep)
       return false;
+
+   // Two samples benefit only from the post-RA ordering hint.
+   // Moving the kill here would increase waits. Keep the NIR intact
+   // and report no progress even when called repeatedly.
+   if (samples == 2) {
+      *scheduled_samples = 2;
+      return false;
+   }
 
    auto b = nir_builder_create(impl);
    b.cursor = nir_after_block_before_jump(fail);

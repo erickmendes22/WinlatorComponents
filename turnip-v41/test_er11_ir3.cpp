@@ -351,7 +351,8 @@ static void check_tail(struct ir3_compiler *c)
          unsigned ready=100;
          const bool expected=mode==0 && samples>=3 && samples<=4;
          REQUIRE(er11_split_tail(s,&ready)==expected);
-         REQUIRE(ready==(expected?samples:0));
+         const unsigned hint=mode==0 && samples==2 ? 2 : 0;
+         REQUIRE(ready==(expected?samples:hint));
          unsigned reject_count=0, conditional_count=0;
          nir_foreach_block(block,nir_shader_get_entrypoint(s)) {
             nir_foreach_instr(ins,block) {
@@ -362,7 +363,7 @@ static void check_tail(struct ir3_compiler *c)
             }
          }
          REQUIRE(reject_count==unsigned(expected || mode==5) && conditional_count==1);
-         REQUIRE(!er11_split_tail(s,&ready) && ready==0);
+         REQUIRE(!er11_split_tail(s,&ready) && ready==hint);
          ralloc_free(s);
       }
    }

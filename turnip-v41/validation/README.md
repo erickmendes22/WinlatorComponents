@@ -92,4 +92,9 @@ The scheduler comparison uses run 49 as the previous candidate. Relink the
 current bundle for both controls so the post-RA object is identical. Only
 sel=1 sets cutout_samples. The local replay reduced FS slots in 14 linked
 pairs and nine standalone modules. No wait estimate grew against run 49.
-Ten linked cases retain higher estimated waits against the ER8 control.
+At that step ten linked cases retained higher estimated waits against
+the ER8 control. Allowing the post-RA pass to rank two-sample cutouts
+shortens six more linked and six more standalone cases. Eight linked
+cases retain higher waits than ER8. Keep the original demote in place
+for two samples. The split variant yielded 124 estimated wait slots
+on the fourth model group, compared with 84 without the split.
