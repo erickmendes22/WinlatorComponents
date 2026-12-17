@@ -1,9 +1,124 @@
+diff --git a/src/freedreno/fdl/er11_pair.h b/src/freedreno/fdl/er11_pair.h
+new file mode 100644
+index 0000000..4b9dd13
+--- /dev/null
++++ b/src/freedreno/fdl/er11_pair.h
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "freedreno_layout.h"
++#include <string.h>
++
++// A8xx paired R16 and R8 descriptors share a byte address and control bits.
++// Only format/swap/swizzle words are constant. Write each word just once,
++// including all unused fields, with no reads from the mapped destination.
++static inline void
++er11_ssbo_pair(uint32_t *dst, uint64_t va, uint32_t bytes)
++{
++   static_assert(FDL6_TEX_CONST_DWORDS == 16);
++   struct Formats { uint32_t r16[16], r8[16]; };
++   static const Formats fmt = [] {
++      Formats f = {};
++      fdl6_ssbo_view_init<A8XX>(f.r16, PIPE_FORMAT_R16_UINT, 0, 0,
++                               FDL_SSBO_EMULATION_DISABLED);
++      fdl6_ssbo_view_init<A8XX>(f.r8, PIPE_FORMAT_R8_UINT, 0, 0,
++                               FDL_SSBO_EMULATION_DISABLED);
++      return f;
++   }();
++   if (!va) {
++      memset(dst, 0, 32 * sizeof(*dst));
++      return;
++   }
++   const uint32_t lo = A8XX_TEX_MEMOBJ_0_INSTANCE_DESC_BASE_LO(va);
++   const uint32_t hi = A8XX_TEX_MEMOBJ_1_BASE_HI(va >> 32) |
++                       A8XX_TEX_MEMOBJ_1_TYPE(A6XX_TEX_BUFFER) |
++                       A8XX_TEX_MEMOBJ_1_STRUCTSIZETEXELS(1);
++   auto encode = [&](uint32_t *out, const uint32_t *fixed, uint32_t elements) {
++      out[0] = lo;
++      out[1] = hi;
++      out[2] = A8XX_TEX_MEMOBJ_2_NUM_ELEMENTS(elements);
++      out[3] = fixed[3];
++      out[4] = fixed[4];
++      memset(out + 5, 0, 11 * sizeof(*out));
++   };
++   encode(dst, fmt.r16, bytes / 2);
++   encode(dst + 16, fmt.r8, bytes);
++}
+diff --git a/src/freedreno/fdl/fd6_ssbo_equivalence_test.cc b/src/freedreno/fdl/fd6_ssbo_equivalence_test.cc
+index 82f169f..8911dbc 100644
+--- a/src/freedreno/fdl/fd6_ssbo_equivalence_test.cc
++++ b/src/freedreno/fdl/fd6_ssbo_equivalence_test.cc
+@@ -1,5 +1,8 @@
+ /* SPDX-License-Identifier: MIT */
+ #include "freedreno_layout.h"
++#include "er11_pair.h"
++#include <chrono>
++#include <algorithm>
+ #include <cstdio>
+ #include <cstring>
+ #include <cstdlib>
+@@ -44,8 +47,55 @@ static unsigned check()
+    printf("Gen %u: %u full descriptor equality checks passed\n", unsigned(CHIP), count);
+    return count;
+ }
++static void check_pair()
++{
++   uint32_t seed = 0x1088;
++   const uint8_t swiz[4]={PIPE_SWIZZLE_X,PIPE_SWIZZLE_Y,PIPE_SWIZZLE_Z,PIPE_SWIZZLE_W};
++   for (auto mode : {FDL_SSBO_EMULATION_ENABLED,FDL_SSBO_EMULATION_DISABLED}) {
++      for (unsigned i=0;i<150000;i++) {
++         uint32_t ref[32]{}, packed[34];
++         memset(packed,0xa5,sizeof(packed));
++         uint64_t va = i%97 ? (uint64_t(rnd(seed)&1023)<<32) | rnd(seed) : 0;
++         uint32_t n = i<128 ? i : (rnd(seed)&0x7ffffffu);
++         if (va) {
++            fdl6_buffer_view_init<A8XX>(ref,PIPE_FORMAT_R16_UINT,swiz,va,n,1,mode);
++            fdl6_buffer_view_init<A8XX>(ref+16,PIPE_FORMAT_R8_UINT,swiz,va,n,1,mode);
++         }
++         er11_ssbo_pair(packed+1,va,n);
++         if (memcmp(ref,packed+1,sizeof(ref)) || packed[0]!=0xa5a5a5a5 || packed[33]!=0xa5a5a5a5)
++            abort();
++      }
++   }
++   puts("A8xx paired SSBO: 300000 exact 128-byte comparisons passed");
++
++   alignas(64) static uint32_t out[1024][32];
++   auto bench = [&](bool paired) {
++      auto start = std::chrono::steady_clock::now();
++      for (unsigned k=0;k<262144;++k) {
++         uint32_t *d=out[k%1024];
++         uint64_t addr=0x100000000ull+64*k;
++         if (paired) {
++            er11_ssbo_pair(d,addr,k);
++         } else {
++            fdl6_ssbo_view_init<A8XX>(d,PIPE_FORMAT_R16_UINT,addr,k,FDL_SSBO_EMULATION_DISABLED);
++            fdl6_ssbo_view_init<A8XX>(d+16,PIPE_FORMAT_R8_UINT,addr,k,FDL_SSBO_EMULATION_DISABLED);
++         }
++         asm volatile("" : : "r"(d) : "memory");
++      }
++      return std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/262144;
++   };
++   double a[11], b[11];
++   bench(false); bench(true);
++   for (int r=0;r<11;r++) {
++      if (r&1) { a[r]=bench(false); b[r]=bench(true); }
++      else { b[r]=bench(true); a[r]=bench(false); }
++   }
++   std::sort(a,a+11); std::sort(b,b+11);
++   printf("Host SSBO ns/pair median ER8=%.3f paired=%.3f\n",a[5],b[5]);
++}
+ int main()
+ {
++   check_pair();
+    unsigned count = check<A6XX>() + check<A7XX>() + check<A8XX>();
+    printf("%u descriptor comparisons passed\n", count);
+ }
 diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
 new file mode 100644
-index 0000000..4531cd7
+index 0000000..fbddd33
 --- /dev/null
 +++ b/src/freedreno/vulkan/er11.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,131 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +#include <stdint.h>
@@ -105,6 +220,35 @@ index 0000000..4531cd7
 +er11_vs_vec4s(unsigned const_vec4s, unsigned ubo_vec4s)
 +{
 +   return const_vec4s > ubo_vec4s ? const_vec4s : ubo_vec4s;
++}
++
++// Restrict the new path to complete graphics templates on dual-view hardware.
++// No source order requirement. Validate every destination byte in input order.
++template<class Entry, class Type>
++static inline bool
++er11_paired_layout(const Entry *entries, unsigned count, unsigned bytes,
++                   Type ssbo, Type texture, Type image, Type sampler)
++{
++   if (!count || count > 64 || !bytes || bytes % 64)
++      return false;
++   unsigned cursor = 0;
++   bool paired = false;
++   for (unsigned i = 0; i < count; ++i) {
++      const auto &e = entries[i];
++      if (e.descriptor_count != 1 || e.immutable_samplers ||
++          e.copy_immutable_samplers || e.dst_offset != cursor)
++         return false;
++      const bool storage = e.descriptor_type == ssbo;
++      if (!storage && e.descriptor_type != texture &&
++          e.descriptor_type != image && e.descriptor_type != sampler)
++         return false;
++      const unsigned width = storage ? 32 : 16;
++      if (e.dst_stride != width)
++         return false;
++      cursor += width;
++      paired |= storage;
++   }
++   return paired && cursor * 4 == bytes;
 +}
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
 index 5f0d4ec..bc38fa6 100644
@@ -407,6 +551,57 @@ index 5e9c9c2..781b491 100644
 +   uint32_t er11_sets, er11_simple, er11_inline, er11_reused;
     bool er8_load_disabled;
     uint32_t er8_plans, er8_binds, er8_load_skips;
+ 
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index 0d6317d..f4e89ce 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -20,6 +20,8 @@
+ 
+ #include "tu_descriptor_set.h"
+ #include "er_push.h"
++#include "er11.h"
++#include "../fdl/er11_pair.h"
+ 
+ #include "util/mesa-blake3.h"
+ #include "util/format/u_format.h"
+@@ -1189,6 +1191,13 @@ write_buffer_descriptor(const struct tu_device *device,
+                         const VkDescriptorBufferInfo *buffer_info)
+ {
+    VkDescriptorAddressInfoEXT addr = buffer_info_to_address(buffer_info);
++   if constexpr (CHIP == A8XX) {
++      const auto &p = device->physical_device->info->props;
++      if (p.storage_8bit && p.storage_16bit && p.has_isam_v) {
++         er11_ssbo_pair(dst, addr.address, uint32_t(addr.range));
++         return;
++      }
++   }
+    if constexpr (CHIP == A7XX || CHIP == A8XX) {
+       const auto *physical = device->physical_device;
+       const auto &props = physical->info->props;
+@@ -1810,6 +1819,15 @@ tu_CreateDescriptorUpdateTemplate(
+       er_full_push(templ, set_layout->size,
+                    er_single_ssbo(er_props.storage_16bit, er_props.has_isam_v, er_props.storage_8bit))
+          ? set_layout->size : 0;
++   if (!templ->er_complete_bytes && device->physical_device->info->chip == 8 &&
++       er_props.storage_16bit && er_props.has_isam_v && er_props.storage_8bit &&
++       pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR &&
++       pCreateInfo->pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
++       !set_layout->dynamic_offset_size && !set_layout->has_inline_uniforms &&
++       er11_paired_layout(templ->entry, templ->entry_count, set_layout->size,
++                          VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
++                          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER))
++      templ->er_complete_bytes = set_layout->size;
+    templ->r8_kind = tu_r8_template_kind::generic;
+    if (pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR)
+       templ->r8_kind = tu_r8_classify(templ->entry, templ->entry_count,
+@@ -1818,6 +1836,7 @@ tu_CreateDescriptorUpdateTemplate(
+          VK_DESCRIPTOR_TYPE_SAMPLER);
+ 
+    templ->er8_count = templ->er_complete_bytes &&
++      templ->er_complete_bytes == templ->entry_count * 64 &&
+       templ->r8_kind == tu_r8_template_kind::plain ?
+       er8_plan(templ->er8_runs, templ->entry, templ->entry_count) : 0;
  
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
 index a0b8021..e7c3ece 100644

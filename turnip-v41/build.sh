@@ -61,6 +61,7 @@ c4376ca8a085cfcfc949c254f75ce4c76d58ef9902dd120368c3257c58918c37  src/freedreno/
 fade6a9370f2e970ccfc9eed03c3e0fb3e00f9f96c8ace2219b66b9e46652e2b  src/freedreno/vulkan/tu_shader.h
 1b31ea27a34554b81037c27534851ea0768f017ff875e7967229ea7899e7f027  src/freedreno/ir3/ir3_postsched.c
 6b9d06d94cb73a5922c779b78cb60cf917bd285e4613a0730f3523f53de5503b  src/freedreno/ir3/ir3_shader.h
+50a433685c0cfbd0ba8ff1551c83dd45fe7ae664ad591b47ad688e4080dd03fc  src/freedreno/fdl/fd6_ssbo_equivalence_test.cc
 ER8_INPUTS
     git apply --check "$BOOST_ROOT/er11.patch"
     git apply "$BOOST_ROOT/er11.patch"
@@ -104,7 +105,7 @@ if sys.argv[2] == "--host-tests":
     new = new.replace("    build_android\n", """
     host="$BOOST_OUTPUT/host-fdl"
     ninja -C "$host" -t targets all > "$host/targets.txt"
-    for unit in tu_cmd_buffer tu_pipeline; do
+    for unit in tu_cmd_buffer tu_pipeline tu_descriptor_set; do
         target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc[.]o$") {print $1; exit}' "$host/targets.txt")
         test -n "$target"
         ninja -C "$host" "$target"

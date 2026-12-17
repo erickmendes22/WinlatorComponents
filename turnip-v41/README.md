@@ -21,9 +21,15 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   The driver always emits the original load packets. Counters report
   VFD words, equivalent dense words per generated stream, and VS uploads.
 
+* A8xx dual-view buffer descriptors share their address calculation and
+  the ER8 FDL format words. Complete graphics pushes can use their final
+  allocation after ordered byte coverage is proved for every entry.
+  Partial pushes and layout transitions retain the ER8 restoration path.
+  CPU tests compare each entire pair with both original FDL encodings.
+
 ## Performance checks
 
-On ordinary pushes, --host-tests runs the CPU tests and checks the two
+On ordinary pushes, --host-tests runs the CPU tests and checks the three
 changed C++ translation units against generated Mesa headers. It bypasses
 NDK preparation, driver linking, packaging and uploads. The Android job needs a current
 performance.json and either a manual dispatch or a change to that file. Do not commit device logs. Run
