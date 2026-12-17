@@ -1,12 +1,13 @@
 diff --git a/src/freedreno/fdl/er11_pair.h b/src/freedreno/fdl/er11_pair.h
 new file mode 100644
-index 0000000..4b9dd13
+index 0000000..3cb4f66
 --- /dev/null
 +++ b/src/freedreno/fdl/er11_pair.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,41 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +#include "freedreno_layout.h"
++#include "fd6_format_table.h"
 +#include <string.h>
 +
 +// A8xx paired R16 and R8 descriptors share a byte address and control bits.
