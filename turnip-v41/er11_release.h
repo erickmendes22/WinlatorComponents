@@ -98,3 +98,18 @@ er11_drop_history(Entries &entries, Clock clock)
    for (size_t i = 0; i < entries.size(); ++i)
       entries[i]->history.put(now);
 }
+
+// Bounded per-submit storage. Only move a final reference after the GPU
+// fence, history processing and mark_inactive. A full array falls back to
+// ordinary pop_front. No allocator, worker or new wait in the submit path.
+template <class Batch>
+class er12_retired {
+   std::shared_ptr<Batch> held[8];
+   unsigned count = 0;
+public:
+   void take(std::shared_ptr<Batch> &batch) {
+      assert(batch && !batch->active);
+      if (count < 8 && batch.use_count() == 1 && batch->entries.size() >= 8)
+         held[count++] = std::move(batch);
+   }
+};

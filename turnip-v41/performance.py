@@ -69,7 +69,7 @@ def passes(windows):
 
 def accepted(record):
     return (isinstance(record, dict) and record.get('source') == fingerprint()
-            and record.get('driver') == 'ER11' and passes(record.get('windows')))
+            and record.get('driver') == 'ER12' and passes(record.get('windows')))
 
 
 def main():
@@ -87,10 +87,10 @@ def main():
     print(driver, len(rows), 'high-draw windows, including missing profiles')
     for row in rows:
         print(row)
-    if driver != 'ER11' or not re.search(r'^ER11 cmd set0=[1-9]', raw, re.M):
+    if driver != 'ER12' or not re.search(r'^ER12 cmd set0=[1-9]', raw, re.M):
         print('Missing candidate driver or active command path')
         return 1
-    if re.findall(r'^ER11 source=([a-f0-9]{64})$', raw, re.M).count(fingerprint()) == 0:
+    if re.findall(r'^ER12 source=([a-f0-9]{64})$', raw, re.M).count(fingerprint()) == 0:
         print('No matching measured source fingerprint')
         return 1
     if not passes(rows):

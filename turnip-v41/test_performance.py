@@ -32,7 +32,7 @@ class Gate(unittest.TestCase):
                 self.assertFalse(passes(rows))
 
     def test_identity(self):
-        record = dict(driver='ER11',source=fingerprint(), windows=extract(SAMPLE * 3))
+        record = dict(driver='ER12',source=fingerprint(), windows=extract(SAMPLE * 3))
         self.assertTrue(accepted(record))
         self.assertFalse(accepted(dict(record,driver='ER10')))
         self.assertFalse(accepted(dict(record,source='old')))

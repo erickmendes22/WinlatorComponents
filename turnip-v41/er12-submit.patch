@@ -1,0 +1,188 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1628,9 +1628,9 @@
+    return info;
+ }
+
+ void
+-tu_autotune::process_entries()
++tu_autotune::process_entries(retired_batches *retired)
+ {
+    uint32_t current_fence = device->global_bo_map->autotune_fence;
+
+    while (!active_batches.empty()) {
+@@ -1648,8 +1648,10 @@
+          entry->history->process(*entry, *this);
+       }
+
+       batch->mark_inactive();
++      if (retired)
++         retired->take(batch);
+       active_batches.pop_front();
+    }
+
+    if (active_batches.size() > 10) {
+@@ -1714,16 +1716,17 @@
+    }
+ }
+
+ struct tu_cs *
+-tu_autotune::on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_count)
++tu_autotune::on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_count,
++                       retired_batches &retired)
+ {
+
+    /* This call occurs regularly and we are single-threaded here, so we use this opportunity to process any available
+     * entries. It's also important that any entries are processed here because we always want to ensure that we've
+     * processed all entries from prior CBs before we submit any new CBs with the same RP to the GPU.
+     */
+-   process_entries();
++   process_entries(device->physical_device->info->chip == 8 ? &retired : nullptr);
+    cleanup_latency_tracking();
+    reap_old_rp_histories();
+
+    bool has_results = false;
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -159,14 +159,18 @@
+     * iteration and to ensure that we process the entries in the same order they were submitted.
+     */
+    std::deque<std::shared_ptr<rp_entry_batch>> active_batches;
+
++ public:
++   using retired_batches = er12_retired<rp_entry_batch>;
++
++ private:
+    /* Handles processing of entry batches that are pending to be processed.
+     *
+     * Note: This must be called regularly to process the entries that have been written by the GPU. We currently do this
+     *       in the on_submit() method, which is called on every submit of a command buffer.
+     */
+-   void process_entries();
++   void process_entries(retired_batches *retired = nullptr);
+
+    void process_batch_preempt_data(rp_entry_batch &batch);
+
+    /** Renderpass State Tracking **/
+@@ -358,9 +362,10 @@
+     *
+     * Note: This must be called from a single-threaded context. There should never be multiple threads calling this
+     *       function at the same time.
+     */
+-   struct tu_cs *on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_count);
++   struct tu_cs *on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_count,
++                           retired_batches &retired);
+
+    /** Preemption Latency Tracking API **/
+
+    uint32_t get_switch_away_amble_size() const;
+diff --git a/src/freedreno/vulkan/tu_queue.cc b/src/freedreno/vulkan/tu_queue.cc
+--- a/src/freedreno/vulkan/tu_queue.cc
++++ b/src/freedreno/vulkan/tu_queue.cc
+@@ -347,10 +347,12 @@
+
+    mtx_lock(&device->submit_mutex);
+
+    void *submit = tu_submit_create(device);
+-   if (!submit)
++   if (!submit) {
++      mtx_unlock(&device->submit_mutex);
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
+
+    for (uint32_t i = 0; i < vk_submit->buffer_bind_count; i++) {
+       const VkSparseBufferMemoryBindInfo *bind = &vk_submit->buffer_binds[i];
+       VK_FROM_HANDLE(tu_buffer, buffer, bind->buffer);
+@@ -435,18 +437,23 @@
+
+    if (TU_DEBUG(LOG_SKIP_GMEM_OPS))
+       tu_dbg_log_gmem_load_store_skips(device);
+
++   /* Destroy completed single-owner batches after submit_mutex is released,
++    * including the error path. No lifetime extends beyond queue_submit. */
++   tu_autotune::retired_batches retired;
+    mtx_lock(&device->submit_mutex);
+
+    struct tu_cmd_buffer **cmd_buffers =
+       reinterpret_cast<struct tu_cmd_buffer **>(vk_submit->command_buffers);
+    uint32_t cmdbuf_count = vk_submit->command_buffer_count;
+
+    VkResult result =
+       tu_insert_dynamic_cmdbufs(device, &cmd_buffers, &cmdbuf_count);
+-   if (result != VK_SUCCESS)
++   if (result != VK_SUCCESS) {
++      mtx_unlock(&device->submit_mutex);
+       return result;
++   }
+
+    bool has_trace_points = false;
+    static_assert(offsetof(struct tu_cmd_buffer, vk) == 0,
+                  "vk must be first member of tu_cmd_buffer");
+@@ -457,10 +464,12 @@
+
+    struct tu_u_trace_submission_data *u_trace_submission_data = NULL;
+
+    void *submit = tu_submit_create(device);
+-   if (!submit)
+-      goto fail_create_submit;
++   if (!submit) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto out;
++   }
+
+    result = resolve_vis_stream_patchpoints(queue, submit, &dump_cmds,
+                                            cmd_buffers, cmdbuf_count);
+    if (result != VK_SUCCESS)
+@@ -498,9 +507,9 @@
+                             cs->entry_count);
+       }
+    }
+
+-   autotune_cs = device->autotune->on_submit(cmd_buffers, cmdbuf_count);
++   autotune_cs = device->autotune->on_submit(cmd_buffers, cmdbuf_count, retired);
+    if (autotune_cs) {
+       submit_add_entries(device, submit, &dump_cmds, autotune_cs->entries,
+                          autotune_cs->entry_count);
+    }
+@@ -565,12 +574,10 @@
+       tu_queue_submit(queue, submit, vk_submit->waits, vk_submit->wait_count,
+                       vk_submit->signals, vk_submit->signal_count,
+                       u_trace_submission_data);
+
+-   if (result != VK_SUCCESS) {
+-      mtx_unlock(&device->submit_mutex);
++   if (result != VK_SUCCESS)
+       goto out;
+-   }
+
+    tu_debug_bos_print_stats(device);
+
+    if (u_trace_submission_data) {
+@@ -595,17 +602,17 @@
+    }
+
+    device->submit_count++;
+
++out:
+    mtx_unlock(&device->submit_mutex);
+-   u_cnd_monotonic_broadcast(&queue->device->timeline_cond);
+-
+-   u_trace_context_process(&device->trace_context, false);
+-
+-out:
+-   tu_submit_finish(device, submit);
+-
+-fail_create_submit:
++   if (result == VK_SUCCESS) {
++      u_cnd_monotonic_broadcast(&queue->device->timeline_cond);
++      u_trace_context_process(&device->trace_context, false);
++   }
++   if (submit)
++      tu_submit_finish(device, submit);
++
+    if (cmd_buffers != reinterpret_cast<struct tu_cmd_buffer **>(vk_submit->command_buffers))
+       vk_free(&queue->device->vk.alloc, cmd_buffers);
+
+    return result;
