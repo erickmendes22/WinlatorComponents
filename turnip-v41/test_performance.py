@@ -62,7 +62,7 @@ class Projection(unittest.TestCase):
         from estimate import BASE, EXTRA_MS, EXTRA_REDUCTIONS, SCENARIOS, project
         self.assertEqual(len(EXTRA_MS),len(BASE))
         self.assertEqual(len(EXTRA_REDUCTIONS),3)
-        self.assertAlmostEqual(EXTRA_REDUCTIONS[1],1-159/206)
+        self.assertAlmostEqual(EXTRA_REDUCTIONS[1],1-155/206)
         a=SCENARIOS['central']
         for w,(opaque,d1,d2) in zip(BASE,EXTRA_MS):
             r=project(w,a)

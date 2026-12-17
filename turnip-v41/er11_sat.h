@@ -101,7 +101,7 @@ er11_saturate_exports(nir_shader *s)
 // latency-hiding arithmetic when the sanitizers are removed. Four or more
 // samples require a repeated binding and an opportunity for value numbering.
 static inline bool
-er11_cutout_budget(nir_shader *s, bool late, bool &repeat)
+er11_cutout_budget(nir_shader *s, bool late, bool &repeat, unsigned *count = nullptr)
 {
    repeat = false;
    if (s->info.stage != MESA_SHADER_FRAGMENT || !s->info.fs.uses_discard ||
@@ -134,7 +134,19 @@ er11_cutout_budget(nir_shader *s, bool late, bool &repeat)
          ++samples;
       }
    }
+   if (count)
+      *count = samples;
    return samples && (samples <= 3 || repeat);
+}
+
+static inline unsigned
+er11_shadow_samples(nir_shader *s)
+{
+   unsigned samples = 0;
+   bool repeated;
+   if (s->info.outputs_written || !er11_cutout_budget(s, true, repeated, &samples))
+      return 0;
+   return samples;
 }
 
 // Opaque G-buffer shaders have no kill to hide a texture stall. Restrict

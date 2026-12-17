@@ -1,0 +1,49 @@
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -625,4 +625,6 @@
+    /* Zero keeps the original scheduler for every other shader. */
+    uint8_t cutout_samples;
++   /* Zero unless the driver selected a compact depth-only cutout. */
++   uint8_t shadow_samples;
+ };
+
+diff --git a/src/freedreno/ir3/ir3_postsched.c b/src/freedreno/ir3/ir3_postsched.c
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -244,4 +244,12 @@
+          break;
+       if (!is_input(n->instr))
++         continue;
++
++      /* On short shadow cutouts keep high priority only for inputs
++       * on a long dependency chain. With three samples, use inputs
++       * to fill an outstanding stall. This changes priority only. */
++      const unsigned shadow = ctx->v->shader_options.shadow_samples;
++      if (shadow && (shadow == 3 ? !(bd->sy_delay || bd->ss_delay)
++                                : n->max_delay < 16))
+          continue;
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3821,10 +3821,13 @@
+       NIR_PASS(_, nir, er11_vertex_select);
+    unsigned cutout_samples = 0;
++   unsigned shadow_samples = 0;
+    if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports) {
+       NIR_PASS(_, nir, er11_select_cutout);
+       NIR_PASS(_, nir, er11_split_tail, &cutout_samples);
+    }
+-   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt)
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt) {
+       NIR_PASS(_, nir, er11_shadow);
++      shadow_samples = er11_shadow_samples(nir);
++   }
+
+    /* This has to happen after finalizing, so that we know the final bitsize
+@@ -3858,3 +3861,4 @@
+       .nir_options = nir_options,
+       .cutout_samples = static_cast<uint8_t>(cutout_samples),
++      .shadow_samples = static_cast<uint8_t>(shadow_samples),
+    };

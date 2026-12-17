@@ -159,7 +159,10 @@ static void compile_stage(ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth
 
    ir3_finalize_nir(c,&opt.nir_options,fs);
    if (sel && fs->info.stage==MESA_SHADER_VERTEX) er11_vertex_select(fs);
-   if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && depth) er11_shadow(fs);
+   if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && depth) {
+      er11_shadow(fs);
+      opt.shadow_samples = er11_shadow_samples(fs);
+   }
    if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && !depth) {
       er11_select_cutout(fs);
       unsigned samples = 0;
@@ -304,7 +307,15 @@ static void check_budget(struct ir3_compiler *c)
          REQUIRE(!er11_opaque_budget(s));
          REQUIRE(er11_cutout_budget(s,false,repeat)==
                  (samples>0 && samples<=5 && (samples<=3 || repeated)));
+         REQUIRE(!er11_shadow_samples(s));
+         s->info.io_lowered=true;
+         REQUIRE(er11_shadow_samples(s)==(samples<=3 ? samples : 0));
+         s->info.outputs_written=BITFIELD64_BIT(FRAG_RESULT_DEPTH);
+         REQUIRE(!er11_shadow_samples(s));
+         s->info.outputs_written=0;
          s->info.writes_memory=true;
+         REQUIRE(!er11_shadow_samples(s));
+         s->info.io_lowered=false;
          REQUIRE(!er11_cutout_budget(s,false,repeat));
          s->info.writes_memory=false;
          for (unsigned i=0;i<257;++i)

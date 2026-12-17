@@ -94,8 +94,8 @@ EXTRA_MS = (
 )
 EXTRA_AB = (
     ((147,132), (28,19), (32,32)),
-    ((206,158), (134,90), (32,32)),
-    ((134,99), (96,57), (32,32)),
+    ((206,154), (134,90), (32,32)),
+    ((134,97), (96,57), (32,32)),
 )
 # Debit increased preamble slots as if paid on every invocation.
 # No credit for preamble savings, better register use or smaller binaries.

@@ -98,3 +98,16 @@ shortens six more linked and six more standalone cases. Eight linked
 cases retain higher waits than ER8. Keep the original demote in place
 for two samples. The split variant yielded 124 estimated wait slots
 on the fourth model group, compared with 84 without the split.
+
+## Shadow scheduling
+
+The D16 pass uses the same safe cutout budget after lowering. A sweep
+on the same cache favored a dependency threshold of 16 for one or two
+samples. Thresholds 14 and 18 gave the same aggregate improvement there.
+The three-sample path instead checks outstanding delays. Among the 50
+linked D16 pairs, 48 get shorter code compared with run 55. Among the
+47 isolated zero-color probes, 41 get shorter code. Neither set saw a
+higher wait estimate, additional spills, lower waves or more registers
+against that run. The sweep is in-sample and cannot predict a device
+timing or generalization to other caches. Static delays do not model
+the effect of releasing varying storage later.

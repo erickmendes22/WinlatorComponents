@@ -23,7 +23,10 @@ ER9 and ER10 are excluded. The KGSL wait implementation is identical to ER8.
   Vertex SSBO loads also keep the original grouping. The linked comparison
   caught longer schedules or more estimated stalls in 16 permutations.
 * Single-sample A840 D16 shadow cutouts use value numbering on both sides
-  of resource lowering. Compact G-buffer cutouts move the final demote
+  of resource lowering. For one or two texture samples, only inputs
+  on long dependency chains retain priority after register allocation.
+  With three samples inputs can fill outstanding SS/SY delays. A shader
+  with an explicit depth output stays on the regular path. Compact G-buffer cutouts move the final demote
   to merge edges when only PHIs and a boolean negation intervene.
   Their scheduler may expose one additional live scalar to fill idle slots.
   The post-RA scheduler also lets ready texture instructions compete with
@@ -99,7 +102,7 @@ A separate run covers 252 linked G-buffer pairs and 50 linked D16 pairs.
 The reconstructed [private replay](validation/README.md) found fewer
 instruction slots in at least one stage of 84 of the 302 pairs.
 Across pairs the VS slot sum fell from 78660 to 78142 and the FS sum from
-98109 to 95935. These counts weight each permutation once. They are static
+98109 to 95748. These counts weight each permutation once. They are static
 compiler statistics and include both sides of conditional branches.
 
 The forecast weights seven linked fragment labels by their per-window
