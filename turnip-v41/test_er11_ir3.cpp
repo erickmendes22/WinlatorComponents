@@ -101,7 +101,12 @@ static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel,bool dept
 
    ir3_finalize_nir(c,&opt.nir_options,fs);
    if (sel && depth) er11_shadow(fs);
-   if (sel && !depth) er11_select_cutout(fs);
+   if (sel && !depth) {
+      er11_select_cutout(fs);
+      unsigned samples = 0;
+      er11_split_tail(fs, &samples);
+      opt.cutout_samples = samples;
+   }
    nir_validate_shader(fs,"offline");
    auto *shader=ir3_shader_from_nir(c,fs,&opt);
    struct ir3_shader_key key={};
@@ -273,6 +278,59 @@ static void check_budget(struct ir3_compiler *c)
    }
 }
 
+static void check_tail(struct ir3_compiler *c)
+{
+   for (unsigned samples=2;samples<=5;++samples) {
+      for (unsigned mode=0;mode<9;++mode) {
+         auto b=nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+                                               ir3_get_compiler_options(c),"tail");
+         auto *s=b.shader;
+         auto *xy=nir_trim_vector(&b,nir_load_frag_coord(&b),2);
+         auto *x=nir_channel(&b,xy,0);
+         for (unsigned k=0;k<samples;++k) {
+            nir_tex_builder args={};
+            args.coord=xy;
+            args.dim=GLSL_SAMPLER_DIM_2D;
+            args.dest_type=nir_type_float32;
+            nir_build_tex(&b,nir_texop_tex,args);
+         }
+         if (mode==1) nir_fneu(&b,x,x);
+         auto *cond=nir_flt(&b,x,nir_imm_float(&b,15.0f));
+         nir_push_if(&b,cond);
+         auto *keep=nir_flt(&b,x,nir_imm_float(&b,10.0f));
+         nir_push_if(&b,mode==2?cond:keep);
+         nir_pop_if(&b,nullptr);
+         nir_push_else(&b,nullptr);
+         auto *reject=nir_imm_bool(&b,mode==3);
+         nir_pop_if(&b,nullptr);
+         auto *val=nir_if_phi(&b,keep,reject);
+         if (mode==4) nir_load_helper_invocation(&b,1);
+         nir_demote_if(&b,nir_inot(&b,val));
+         if (mode==5) nir_demote(&b);
+         s->info.fs.uses_discard=true;
+         s->info.io_lowered=mode!=6;
+         s->info.writes_memory=mode==7;
+         s->info.fs.uses_fbfetch_output=mode==8;
+         unsigned ready=100;
+         const bool expected=mode==0 && samples>=3 && samples<=4;
+         REQUIRE(er11_split_tail(s,&ready)==expected);
+         REQUIRE(ready==(expected?samples:0));
+         unsigned reject_count=0, conditional_count=0;
+         nir_foreach_block(block,nir_shader_get_entrypoint(s)) {
+            nir_foreach_instr(ins,block) {
+               if (ins->type!=nir_instr_type_intrinsic) continue;
+               auto op=nir_instr_as_intrinsic(ins)->intrinsic;
+               reject_count+=op==nir_intrinsic_demote;
+               conditional_count+=op==nir_intrinsic_demote_if;
+            }
+         }
+         REQUIRE(reject_count==unsigned(expected || mode==5) && conditional_count==1);
+         REQUIRE(!er11_split_tail(s,&ready) && ready==0);
+         ralloc_free(s);
+      }
+   }
+}
+
 int main(int argc, char **argv)
 {
    setbuf(stdout,nullptr);
@@ -292,7 +350,7 @@ int main(int argc, char **argv)
       const auto *info=fd_dev_info_raw(&id);
       REQUIRE(info);
       auto *c=ir3_compiler_create(nullptr,&id,info,&opts);
-      if (argc==1) check_budget(c);
+      if (argc==1) { check_budget(c); check_tail(c); }
       if (argc==1)
          for (unsigned k=0;k<10;k++) synthetic(c,gen?"A840":"A830",k);
       else if (gen) {

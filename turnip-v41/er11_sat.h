@@ -220,3 +220,104 @@ er11_select_cutout(nir_shader *s)
    options.expensive_alu_ok = true;
    return nir_opt_peephole_select(s, &options);
 }
+
+// Distribute a final demote_if(!phi(keep,false)) to the two incoming
+// edges. All operations between the incoming edges and the original
+// demote are PHIs or the scalar boolean NOT. Never move the discard
+// across a texture operation, derivative, load, store or helper query.
+static inline bool
+er11_split_tail(nir_shader *s, unsigned *scheduled_samples)
+{
+   *scheduled_samples = 0;
+   if (s->info.stage != MESA_SHADER_FRAGMENT || !s->info.io_lowered ||
+       !s->info.fs.uses_discard || s->info.fs.uses_fbfetch_output ||
+       s->info.fs.color_is_dual_source || s->info.writes_memory)
+      return false;
+
+   unsigned samples = 0, alu = 0;
+   nir_intrinsic_instr *kill = nullptr;
+   auto *impl = nir_shader_get_entrypoint(s);
+   nir_foreach_block(block, impl) {
+      if (nir_block_get_following_loop(block))
+         return false;
+      nir_foreach_instr(ins, block) {
+         if (ins->type == nir_instr_type_alu) {
+            // Leave kernels with remaining NaN test chains on the
+            // default scheduling heuristic. They hide different stalls.
+            auto *op = nir_instr_as_alu(ins);
+            if (++alu > 256 ||
+                (op->op == nir_op_fneu && nir_alu_srcs_equal(op, op, 0, 1)))
+               return false;
+         }
+         if (ins->type == nir_instr_type_tex) {
+            auto *tex = nir_instr_as_tex(ins);
+            if (++samples > 4 || tex->op != nir_texop_tex ||
+                tex->texture_non_uniform || tex->sampler_non_uniform)
+               return false;
+         }
+         if (ins->type != nir_instr_type_intrinsic)
+            continue;
+         auto *intr = nir_instr_as_intrinsic(ins);
+         switch (intr->intrinsic) {
+         case nir_intrinsic_demote_if:
+            if (kill)
+               return false;
+            kill = intr;
+            break;
+         case nir_intrinsic_demote:
+         case nir_intrinsic_terminate:
+         case nir_intrinsic_terminate_if:
+            return false;
+         default: break;
+         }
+      }
+   }
+   if (samples < 3 || !kill)
+      return false;
+
+   auto *merge = kill->instr.block;
+   auto *inv = nir_instr_prev(&kill->instr);
+   if (!inv || inv->type != nir_instr_type_alu)
+      return false;
+   auto *alu_not = nir_instr_as_alu(inv);
+   if (alu_not->op != nir_op_inot || &alu_not->def != kill->src[0].ssa ||
+       alu_not->def.bit_size != 1 || alu_not->def.num_components != 1)
+      return false;
+   auto *prev = nir_instr_prev(inv);
+   if (!prev || prev->type != nir_instr_type_phi)
+      return false;
+   auto *cond = alu_not->src[0].src.ssa;
+   if (cond->num_components != 1 || nir_def_instr(cond)->type != nir_instr_type_phi ||
+       nir_def_instr(cond)->block != merge)
+      return false;
+   auto *node = nir_cf_node_prev(&merge->cf_node);
+   if (!node || node->type != nir_cf_node_if)
+      return false;
+   auto *branch = nir_cf_node_as_if(node);
+   auto *pass = nir_if_last_then_block(branch);
+   auto *fail = nir_if_last_else_block(branch);
+   if (pass->successors[0] != merge || fail->successors[0] != merge ||
+       pass->successors[1] || fail->successors[1] ||
+       nir_block_ends_in_jump(pass) || nir_block_ends_in_jump(fail))
+      return false;
+   auto *phi = nir_instr_as_phi(nir_def_instr(cond));
+   auto *reject = nir_phi_get_src_from_block(phi, fail);
+   auto *keep = nir_phi_get_src_from_block(phi, pass)->src.ssa;
+   if (!nir_src_is_const(reject->src) || nir_src_as_bool(reject->src))
+      return false;
+   auto *inner = nir_cf_node_prev(&pass->cf_node);
+   if (!inner || inner->type != nir_cf_node_if ||
+       nir_cf_node_as_if(inner)->condition.ssa != keep)
+      return false;
+
+   auto b = nir_builder_create(impl);
+   b.cursor = nir_after_block_before_jump(fail);
+   nir_demote(&b);
+   b.cursor = nir_after_block_before_jump(pass);
+   nir_demote_if(&b, nir_inot(&b, keep));
+   nir_instr_remove(&kill->instr);
+   nir_progress(true, impl, nir_metadata_control_flow);
+   NIR_PASS(_, s, nir_opt_dce);
+   *scheduled_samples = samples;
+   return true;
+}

@@ -1,0 +1,134 @@
+diff --git a/src/freedreno/ir3/ir3.h b/src/freedreno/ir3/ir3.h
+index ae06b11..f8a4ac5 100644
+--- a/src/freedreno/ir3/ir3.h
++++ b/src/freedreno/ir3/ir3.h
+@@ -2321,7 +2321,7 @@ bool ir3_imm_const_to_preamble(struct ir3 *ir, struct ir3_shader_variant *so);
+
+ /* scheduling: */
+ bool ir3_sched_add_deps(struct ir3 *ir);
+-int ir3_sched(struct ir3 *ir);
++int ir3_sched(struct ir3 *ir, unsigned cutout_samples);
+
+ struct ir3_context;
+ bool ir3_postsched(struct ir3 *ir, struct ir3_shader_variant *v);
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index ebfca47..6e7110f 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -6165,7 +6165,7 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
+    /* At this point, all the dead code should be long gone: */
+    assert(!IR3_PASS(ir, ir3_dce, so));
+
+-   ret = ir3_sched(ir);
++   ret = ir3_sched(ir, so->shader_options.cutout_samples);
+    if (ret) {
+       DBG("SCHED failed!");
+       goto out;
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+index 5fbc460..1f4d59b 100644
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -74,6 +74,7 @@
+ struct ir3_sched_ctx {
+    struct ir3 *ir;
+    struct ir3_compiler *compiler;
++   unsigned cutout_samples;
+    struct ir3_block *block; /* the current block */
+    struct dag *dag;
+
+@@ -733,7 +734,8 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+     * and prevents unacceptably large increases in register pressure from too
+     * many outstanding texture instructions.
+     */
+-   if (ctx->sy_index - ctx->first_outstanding_sy_index >= 8 && is_sy_producer(instr))
++   const unsigned sy_limit = ctx->cutout_samples == 4 ? 2 : 8;
++   if (ctx->sy_index - ctx->first_outstanding_sy_index >= sy_limit && is_sy_producer(instr))
+       return true;
+
+    if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
+@@ -803,7 +805,9 @@ choose_instr_dec(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+       unsigned d = node_delay(ctx, n);
+
+       int live = live_effect(n->instr);
+-      if (live > 0)
++      /* A delayed pressure-neutral node can starve the first useful
++       * sample. Leave delayed nodes in the general fallback queue. */
++      if (live > 0 || (ctx->cutout_samples && d))
+          continue;
+
+       if (!check_instr(ctx, notes, n->instr))
+@@ -885,7 +889,7 @@ choose_instr_inc(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+     * register pressure.  So try to pick something which will
+     * be consumed soon:
+     */
+-   unsigned chosen_distance = 0;
++   int64_t chosen_distance = 0;
+
+    /* Pick the max delay of the remaining ready set. */
+    foreach_sched_node (n, &ctx->dag->heads) {
+@@ -906,7 +910,11 @@ choose_instr_inc(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+       else
+          rank = INC_DISTANCE;
+
+-      unsigned distance = nearest_use(n->instr);
++      int64_t distance = nearest_use(n->instr);
++      /* For the longer chain prefer a ready producer on the critical
++       * path. This only ranks legal candidates, never changes hazards. */
++      if (ctx->cutout_samples == 4)
++         distance -= n->max_delay;
+
+       if (!chosen || rank > chosen_rank ||
+           (rank == chosen_rank && distance < chosen_distance)) {
+@@ -1351,12 +1359,13 @@ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+ }
+
+ int
+-ir3_sched(struct ir3 *ir)
++ir3_sched(struct ir3 *ir, unsigned cutout_samples)
+ {
+    struct ir3_sched_ctx *ctx = rzalloc(NULL, struct ir3_sched_ctx);
+
+    ctx->ir = ir;
+    ctx->compiler = ir->compiler;
++   ctx->cutout_samples = cutout_samples;
+
+    foreach_block (block, &ir->block_list) {
+       foreach_instr (instr, &block->instr_list) {
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index cfe5dc2..deead36 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -622,6 +622,8 @@ struct ir3_shader_options {
+     * anywhere (e.g., as the target of alias.rt).
+     */
+    bool fragdata_dynamic_remap;
++   /* Zero keeps the original scheduler for every other shader. */
++   uint8_t cutout_samples;
+ };
+
+ struct ir3_shader_output {
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 8243be1..e9b2968 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3817,8 +3817,11 @@ tu_shader_create(struct tu_device *dev,
+    init_ir3_nir_options(&nir_options, key);
+
+    ir3_finalize_nir(dev->compiler, &nir_options, nir);
+-   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports)
++   unsigned cutout_samples = 0;
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports) {
+       NIR_PASS(_, nir, er11_select_cutout);
++      NIR_PASS(_, nir, er11_split_tail, &cutout_samples);
++   }
+    if (nir->info.stage == MESA_SHADER_FRAGMENT && key->er11_shadow_opt)
+       NIR_PASS(_, nir, er11_shadow);
+
+@@ -3851,6 +3854,7 @@ tu_shader_create(struct tu_device *dev,
+       .push_consts_dwords = shader->const_state.push_consts.dwords,
+       .const_allocs = const_allocs,
+       .nir_options = nir_options,
++      .cutout_samples = static_cast<uint8_t>(cutout_samples),
+    };
+
+    struct ir3_shader *ir3_shader =
