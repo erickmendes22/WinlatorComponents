@@ -116,6 +116,8 @@ jobs:
             turnip-v41/dist/er11.patch
             turnip-v41/dist/test_er11.cpp
             turnip-v41/dist/test_modes.cpp
+            turnip-v41/dist/test_runs.cpp
+            turnip-v41/dist/runs-test.txt
             turnip-v41/dist/test_static_mrt.cpp
             turnip-v41/dist/modes-test.txt
             turnip-v41/dist/static-mrt-test.txt

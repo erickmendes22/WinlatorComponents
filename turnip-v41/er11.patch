@@ -116,7 +116,7 @@ index 82f169f..8911dbc 100644
  }
 diff --git a/src/freedreno/vulkan/er11.h b/src/freedreno/vulkan/er11.h
 new file mode 100644
-index 0000000..fbddd33
+index 0000000..3c85d50
 --- /dev/null
 +++ b/src/freedreno/vulkan/er11.h
 @@ -0,0 +1,131 @@
@@ -223,7 +223,7 @@ index 0000000..fbddd33
 +   return const_vec4s > ubo_vec4s ? const_vec4s : ubo_vec4s;
 +}
 +
-+// Restrict the new path to complete graphics templates on dual-view hardware.
++// Restrict the new path to complete push templates on dual-view hardware.
 +// No source order requirement. Validate every destination byte in input order.
 +template<class Entry, class Type>
 +static inline bool
@@ -425,7 +425,7 @@ index 9abc092..ddbeb73 100644
  
     if (config.test(mod_flag::PREEMPT_OPTIMIZE) && history.preempt_optimize.is_latency_sensitive()) {
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index 5f0d4ec..9a10c9d 100644
+index 5f0d4ec..85a0e77 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -4821,7 +4821,14 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
@@ -472,7 +472,17 @@ index 5f0d4ec..9a10c9d 100644
        unsigned bindless_pkt_size = descriptors_state->max_sets_bound ?
           1 + 2 * descriptors_state->max_sets_bound :
           0;
-@@ -5718,6 +5746,32 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
+@@ -5460,7 +5488,8 @@ tu_CmdPushDescriptorSetWithTemplate2KHR(
+ 
+    // Set zero has no preceding dynamic offsets. Mirror every side effect
+    // of tu_bind_descriptor_sets for a full graphics push with no dynamics.
+-   if (CHIP == A8XX && direct && pPushDescriptorSetWithTemplateInfo->set == 0 &&
++   if (CHIP == A8XX && direct && templ->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS &&
++       pPushDescriptorSetWithTemplateInfo->set == 0 &&
+        !layout->dynamic_offset_size && !layout->has_inline_uniforms) {
+       auto *ds = tu_get_descriptors_state(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+       ds->max_sets_bound = MAX2(ds->max_sets_bound, 1u);
+@@ -5718,6 +5747,32 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
     if ((CHIP == A7XX || CHIP == A8XX) && end_result == VK_SUCCESS) {
        if (CHIP == A8XX) {
           static thread_local uint64_t buffers, plans, fast_binds, loads;
@@ -505,7 +515,7 @@ index 5f0d4ec..9a10c9d 100644
           plans += cmd_buffer->state.er8_plans;
           fast_binds += cmd_buffer->state.er8_binds;
           loads += cmd_buffer->state.er8_load_skips;
-@@ -8047,7 +8101,7 @@ tu6_user_consts_size(const struct tu_const_state *const_state,
+@@ -8047,7 +8102,7 @@ tu6_user_consts_size(const struct tu_const_state *const_state,
        assert(num_units > 0);
     }
  
@@ -514,7 +524,7 @@ index 5f0d4ec..9a10c9d 100644
        dwords += 6 + (2 * const_state->num_inline_ubos + 4);
     } else {
        dwords += 8 * const_state->num_inline_ubos;
-@@ -8397,6 +8451,23 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
+@@ -8397,6 +8452,23 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
        compute ? &cmd->state.shaders[MESA_SHADER_COMPUTE]->const_state.push_consts :
        &cmd->state.program->shared_consts;
  
@@ -538,7 +548,7 @@ index 5f0d4ec..9a10c9d 100644
     dwords = tu6_const_size(cmd, shared_consts, compute);
  
     if (dwords == 0)
-@@ -8938,6 +9009,44 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
+@@ -8938,6 +9010,44 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
     }
  }
  
@@ -583,7 +593,7 @@ index 5f0d4ec..9a10c9d 100644
  template <chip CHIP>
  static VkResult
  tu6_draw_common(struct tu_cmd_buffer *cmd,
-@@ -8957,6 +9066,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+@@ -8957,6 +9067,14 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
        const_cast<char *>(program->stage_blake3[MESA_SHADER_GEOMETRY]),
        const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]));
  
@@ -598,7 +608,7 @@ index 5f0d4ec..9a10c9d 100644
     /* Emit state first, because it's needed for bandwidth calculations */
     uint32_t dynamic_draw_state_dirty = 0;
     if (!BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty) ||
-@@ -9380,9 +9497,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
+@@ -9380,9 +9498,19 @@ tu6_emit_driver_params_ubo(struct tu_cs *cs,
  static bool
  tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
                                const struct ir3_driver_params_vs *params,
@@ -619,7 +629,7 @@ index 5f0d4ec..9a10c9d 100644
     struct tu_cs_memory mem;
     VkResult result = tu_cs_alloc(&cmd->sub_cs, num_vec4, 4, &mem);
     if (result != VK_SUCCESS) {
-@@ -9390,7 +9517,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
+@@ -9390,7 +9518,11 @@ tu6_allocate_driver_params_vs(struct tu_cmd_buffer *cmd,
        return false;
     }
  
@@ -632,7 +642,7 @@ index 5f0d4ec..9a10c9d 100644
     *iova = mem.iova;
     return true;
  }
-@@ -9468,7 +9599,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+@@ -9468,7 +9600,10 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
        }
  
        if (need_ubo || need_consts) {
@@ -644,7 +654,7 @@ index 5f0d4ec..9a10c9d 100644
              return;
           }
        }
-@@ -10291,15 +10425,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10291,15 +10426,23 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
  
           assert(num_consts <= dword_sizeof(driver_params));
  
@@ -676,7 +686,7 @@ index 5f0d4ec..9a10c9d 100644
        } else if (direct_indirect_load) {
           iova = info->indirect;
        } else {
-@@ -10512,8 +10654,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -10512,8 +10655,18 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
      */
     tu_emit_cache_flush<CHIP>(cmd);
  
@@ -729,7 +739,7 @@ index 5e9c9c2..8f90823 100644
     uint32_t er8_plans, er8_binds, er8_load_skips;
  
 diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
-index 0d6317d..f4e89ce 100644
+index 0d6317d..1d9b95a 100644
 --- a/src/freedreno/vulkan/tu_descriptor_set.cc
 +++ b/src/freedreno/vulkan/tu_descriptor_set.cc
 @@ -20,6 +20,8 @@
@@ -755,14 +765,15 @@ index 0d6317d..f4e89ce 100644
     if constexpr (CHIP == A7XX || CHIP == A8XX) {
        const auto *physical = device->physical_device;
        const auto &props = physical->info->props;
-@@ -1810,6 +1819,15 @@ tu_CreateDescriptorUpdateTemplate(
+@@ -1810,6 +1819,16 @@ tu_CreateDescriptorUpdateTemplate(
        er_full_push(templ, set_layout->size,
                     er_single_ssbo(er_props.storage_16bit, er_props.has_isam_v, er_props.storage_8bit))
           ? set_layout->size : 0;
 +   if (!templ->er_complete_bytes && device->physical_device->info->chip == 8 &&
 +       er_props.storage_16bit && er_props.has_isam_v && er_props.storage_8bit &&
 +       pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR &&
-+       pCreateInfo->pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
++       (pCreateInfo->pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS ||
++        pCreateInfo->pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) &&
 +       !set_layout->dynamic_offset_size && !set_layout->has_inline_uniforms &&
 +       er11_paired_layout(templ->entry, templ->entry_count, set_layout->size,
 +                          VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -771,7 +782,7 @@ index 0d6317d..f4e89ce 100644
     templ->r8_kind = tu_r8_template_kind::generic;
     if (pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR)
        templ->r8_kind = tu_r8_classify(templ->entry, templ->entry_count,
-@@ -1818,6 +1836,7 @@ tu_CreateDescriptorUpdateTemplate(
+@@ -1818,6 +1837,7 @@ tu_CreateDescriptorUpdateTemplate(
           VK_DESCRIPTOR_TYPE_SAMPLER);
  
     templ->er8_count = templ->er_complete_bytes &&
