@@ -1,0 +1,56 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 8c20629..f066391 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -8,7 +8,6 @@
+  */
+
+ #include "tu_autotune.h"
+-#include "er11_release.h"
+
+ #include <algorithm>
+ #include <array>
+@@ -1632,8 +1631,10 @@ tu_autotune::process_entries()
+
+       process_batch_preempt_data(*batch);
+
+-      for (auto &entry : batch->entries)
++      for (size_t i = 0; i < batch->entries.size(); ++i) {
++         auto *entry = batch->entries[i];
+          entry->history->process(*entry, *this);
++      }
+
+       batch->mark_inactive();
+       active_batches.pop_front();
+@@ -1843,9 +1844,7 @@ tu_autotune::cmd_buf_ctx::attach_rp_entry(struct tu_device *device,
+                                           uint32_t drawcall_count)
+ {
+    auto *pool = device->physical_device->info->chip == 8 ? &batch->pool : nullptr;
+-   std::unique_ptr<rp_entry> &new_entry =
+-      batch->entries.emplace_back(std::make_unique<rp_entry>(device, pool, std::move(history), config, drawcall_count));
+-   return new_entry.get();
++   return batch->entries.add(device, pool, std::move(history), config, drawcall_count);
+ }
+
+ tu_autotune::rp_key
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 0d0e413..e03f33c 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -18,6 +18,7 @@
+ #include "tu_cs.h"
+ #include "tu_suballoc.h"
+ #include "er11_pool.h"
++#include "er11_release.h"
+
+ /* Autotune allows for us to tune rendering parameters (such as GMEM vs SYSMEM, tile size divisor, etc.) based on
+  * dynamic analysis of the rendering workload via on-GPU profiling. This lets us make much better decisions than static
+@@ -129,7 +130,7 @@ struct tu_autotune {
+       uint32_t fence; /* The fence value which is used to signal the completion of the CB submission. This is used to
+                          determine when the entries can be processed. */
+       er11_rp_pool pool{};
+-      std::vector<std::unique_ptr<rp_entry>> entries;
++      er11_entries<rp_entry> entries;
+       std::unordered_map<uint64_t, uint32_t> all_renderpasses;
+
+       rp_batch_preempt_latency preempt_latency;

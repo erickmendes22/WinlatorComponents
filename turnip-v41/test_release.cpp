@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <random>
@@ -34,8 +36,90 @@ struct Bench {
    void release_locked() { *counter+=owner; owner=0; }
 };
 
+struct HistoryTest {
+   std::atomic<unsigned> refs{0};
+   std::atomic<uint64_t> last_use{0};
+};
+struct StableEntry {
+   unsigned id;
+   unsigned owner;
+   HistoryTest *history;
+   unsigned *total;
+   unsigned char payload[64];
+   StableEntry(unsigned id, unsigned owner, HistoryTest *history, unsigned *total)
+      : id(id), owner(owner), history(history), total(total) {
+      history->refs.fetch_add(1,std::memory_order_relaxed);
+   }
+   StableEntry(const StableEntry &) = delete;
+   StableEntry(StableEntry &&) = delete;
+   bool owns_memory() const { return owner!=0; }
+   void release_locked() { *total+=owner; owner=0; }
+   ~StableEntry() {
+      assert(!owns_memory());
+      history->last_use.store(std::chrono::steady_clock::now().time_since_epoch().count(),std::memory_order_relaxed);
+      unsigned old=history->refs.fetch_sub(1,std::memory_order_release);
+      assert(old!=0);
+   }
+};
+static void check_entries()
+{
+   HistoryTest hist[32];
+   unsigned count=0;
+   std::mutex mutex;
+   for (unsigned n=0;n<=513;++n) {
+      auto batch=std::make_shared<er11_entries<StableEntry>>();
+      auto retained=batch;
+      std::vector<StableEntry *> ptrs;
+      for (unsigned j=0;j<n;++j)
+         ptrs.push_back(batch->add(j,unsigned(!(j%8)),&hist[j%32],&count));
+      batch.reset();
+      assert(retained->size()==n && retained->empty()==(n==0));
+      for (unsigned j=0;j<n;++j)
+         assert(ptrs[j]==(*retained)[j] && ptrs[j]->id==j);
+      unsigned before=count;
+      er11_release_owners(*retained,mutex);
+      er11_release_owners(*retained,mutex);
+      assert(count-before==(n+7)/8);
+      retained.reset();
+      for (auto &h:hist) assert(h.refs==0);
+   }
+   printf("PASS 514 retained batches, stable addresses and balanced history refs\n");
+   using Clock=std::chrono::steady_clock;
+   for (unsigned n:{1u,8u,32u,128u,256u}) {
+      auto run=[&](bool pages) {
+         unsigned sum=0;
+         auto start=Clock::now();
+         unsigned loops=65536/n;
+         for (unsigned i=0;i<loops;++i) {
+            if (pages) {
+               er11_entries<StableEntry> items;
+               for (unsigned j=0;j<n;++j)
+                  items.add(j,unsigned(!(j%8)),&hist[j%32],&sum);
+               er11_release_owners(items,mutex);
+            } else {
+               std::vector<std::unique_ptr<StableEntry>> items;
+               for (unsigned j=0;j<n;++j)
+                  items.emplace_back(std::make_unique<StableEntry>(j,unsigned(!(j%8)),&hist[j%32],&sum));
+               er11_release_owners(items,mutex);
+            }
+         }
+         const double elapsed=std::chrono::duration<double,std::nano>(Clock::now()-start).count();
+         assert(sum==loops*((n+7)/8));
+         return elapsed/loops;
+      };
+      double a[15],b[15];
+      for (unsigned k=0;k<15;++k) {
+         if (k&1) { a[k]=run(false); b[k]=run(true); }
+         else { b[k]=run(true); a[k]=run(false); }
+      }
+      std::sort(a,a+15);std::sort(b,b+15);
+      printf("Lifetime n=%u median ns per batch single-alloc %.1f paged %.1f\n",n,a[7],b[7]);
+   }
+}
+
 int main()
 {
+   check_entries();
    std::mt19937 gen(7501);
    unsigned locks=0, refs=0;
    for (unsigned sample=0;sample<8192;++sample) {
