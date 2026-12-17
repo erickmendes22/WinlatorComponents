@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Offline IR3 A/B test. No device, shader files or renderer required.
 // Optional local SPIR-V input uses a synthetic single-set resource layout.
-// Run only with trusted fragment modules. No cache is read or sent by CI.
+// Trusted local SPIR-V only. No cache is read or sent by CI.
+// [--depth] fs... or [--depth] --pairs vs fs [vs fs ...].
+// For an ER8 reference, link this harness with the baseline ir3_nir.c,
+// leave the cutout scheduler off (sel=0) and compare to the new sel=1.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -66,60 +69,7 @@ static bool resources(nir_builder *b, nir_instr *ins, void *data)
    }
 }
 
-static void measure(struct ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth)
-{
-   unsigned n=sel && !depth ? er11_opt_cutout(fs) : 0;
-   if (sel && depth) er11_shadow(fs);
-   nir_opt_peephole_select_options po = {};
-   po.discard_ok=true;
-   nir_opt_peephole_select(fs,&po);
-   unsigned buffers=0;
-   nir_foreach_variable_with_modes(var,fs,nir_var_mem_ssbo) buffers=std::max(buffers,unsigned(var->data.binding+1));
-   test_layout l={buffers,unsigned(c->shared_consts_base_offset*4)};
-   fs->info.num_ssbos=fs->info.num_ubos=0;
-   const nir_opt_access_options access_options={true};
-   nir_opt_access(fs,&access_options);
-   ir3_nir_lower_io_vars_to_temporaries(fs);
-   nir_lower_explicit_io(fs,nir_var_mem_push_const,nir_address_format_32bit_offset);
-   nir_lower_explicit_io(fs,nir_var_mem_ubo|nir_var_mem_ssbo,nir_address_format_vec2_index_32bit_offset);
-   nir_assign_io_var_locations(fs,nir_var_shader_in);
-   nir_assign_io_var_locations(fs,nir_var_shader_out);
-   nir_lower_mem_access_bit_sizes_options sizes = {};
-   sizes.callback=ir3_mem_access_size_align;
-   sizes.modes=nir_var_mem_push_const|nir_var_mem_ubo;
-   nir_lower_mem_access_bit_sizes(fs,&sizes);
-   ir3_nir_lower_io(fs);
-   er6_prune_fs(fs,depth ? 255 : 24);
-   nir_opt_move_discards_to_top(fs);
-   nir_recompute_io_bases(fs,nir_var_shader_out);
-   nir_opt_constant_folding(fs);
-   nir_shader_instructions_pass(fs,resources,nir_metadata_control_flow,&l);
-   nir_opt_dce(fs);
-   nir_remove_dead_variables(fs,nir_var_mem_ssbo|nir_var_mem_ubo|nir_var_uniform|nir_var_mem_push_const,nullptr);
-   nir_shader_gather_info(fs,nir_shader_get_entrypoint(fs));
-   struct ir3_shader_options opt={};
-
-   ir3_finalize_nir(c,&opt.nir_options,fs);
-   if (sel && depth) er11_shadow(fs);
-   if (sel && !depth) {
-      er11_select_cutout(fs);
-      unsigned samples = 0;
-      er11_split_tail(fs, &samples);
-      opt.cutout_samples = samples;
-   }
-   nir_validate_shader(fs,"offline");
-   auto *shader=ir3_shader_from_nir(c,fs,&opt);
-   struct ir3_shader_key key={};
-   auto *v=ir3_shader_create_variant(shader,&key,false);
-   REQUIRE(v);
-   auto &i=v->info;
-   printf("sel=%u lanes=%u IR3=%u regs=%u waves=%u spill=%u nop=%u pre=%u ss=%u sy=%u ss_wait=%u sy_wait=%u kill=%u outputs=%u buffers=%u\n",
-      sel,n,i.instrs_count,i.max_reg+1,i.max_waves,i.stp_count+i.ldp_count,i.nops_count,i.preamble_instrs_count,i.ss,i.sy,i.sstall,i.systall,v->has_kill,v->outputs_count,buffers);
-   ralloc_free(v);
-   ir3_shader_destroy(shader);
-}
-
-static void probe(struct ir3_compiler *c, const char *path, bool depth)
+static nir_shader *read_stage(struct ir3_compiler *c, const char *path, mesa_shader_stage stage)
 {
    FILE *f = fopen(path, "rb");
    REQUIRE(f && fseek(f,0,SEEK_END)==0);
@@ -138,13 +88,15 @@ static void probe(struct ir3_compiler *c, const char *path, bool depth)
    opts.shared_addr_format = nir_address_format_32bit_offset;
    opts.min_ubo_alignment = 64;
    opts.min_ssbo_alignment = 4;
-   auto *s = spirv_to_nir(words.data(),words.size(),nullptr,MESA_SHADER_FRAGMENT,
+   auto *s = spirv_to_nir(words.data(),words.size(),nullptr,stage,
                           "main",&opts,ir3_get_compiler_options(c));
    REQUIRE(s);
+   nir_lower_variable_initializers(s,nir_var_function_temp);
    nir_lower_returns(s);
    nir_inline_functions(s);
    nir_opt_deref(s);
    nir_remove_non_entrypoints(s);
+   nir_lower_variable_initializers(s,nir_var_all);
    nir_lower_global_vars_to_local(s);
    nir_opt_copy_prop_vars(s);
    nir_opt_dce(s);
@@ -153,15 +105,99 @@ static void probe(struct ir3_compiler *c, const char *path, bool depth)
    nir_opt_copy_prop_vars(s);
    nir_opt_combine_stores(s,nir_var_all);
    nir_lower_system_values(s);
-   er6_center_fs(s);
+   if(stage==MESA_SHADER_FRAGMENT)er6_center_fs(s);
    nir_lower_is_helper_invocation(s);
    struct ir3_optimize_options opt = {};
    ir3_optimize_loop(c,&opt,s);
-   // Only the Turnip NIR changes are toggled. Link against the original
-   // ir3_nir.c for a separate comparison to the full ER8 baseline.
-   for (unsigned k=0;k<2;++k)
-      measure(c,nir_shader_clone(nullptr,s),k,depth);
-   ralloc_free(s);
+   return s;
+}
+
+static unsigned prelink(nir_shader *fs,bool depth)
+{
+   nir_opt_peephole_select_options po = {};
+   po.discard_ok=true;
+   nir_opt_peephole_select(fs,&po);
+   unsigned buffers=0;
+   nir_foreach_variable_with_modes(var,fs,nir_var_mem_ssbo) buffers=std::max(buffers,unsigned(var->data.binding+1));
+
+   fs->info.num_ssbos=fs->info.num_ubos=0;
+   const nir_opt_access_options access_options={true};
+   nir_opt_access(fs,&access_options);
+   ir3_nir_lower_io_vars_to_temporaries(fs);
+   nir_lower_explicit_io(fs,nir_var_mem_push_const,nir_address_format_32bit_offset);
+   nir_lower_explicit_io(fs,nir_var_mem_ubo|nir_var_mem_ssbo,nir_address_format_vec2_index_32bit_offset);
+   nir_assign_io_var_locations(fs,nir_var_shader_in);
+   nir_assign_io_var_locations(fs,nir_var_shader_out);
+   nir_lower_mem_access_bit_sizes_options sizes = {};
+   sizes.callback=ir3_mem_access_size_align;
+   sizes.modes=nir_var_mem_push_const|nir_var_mem_ubo;
+   nir_lower_mem_access_bit_sizes(fs,&sizes);
+   ir3_nir_lower_io(fs);
+   if(fs->info.stage==MESA_SHADER_FRAGMENT) {
+      er6_prune_fs(fs,depth?255:24);
+      nir_opt_move_discards_to_top(fs);
+   }
+   return buffers;
+}
+
+static void link_opts(nir_shader *s,void *data)
+{
+   struct ir3_optimize_options opt={};
+   ir3_optimize_loop(static_cast<ir3_compiler *>(data),&opt,s);
+}
+
+static void compile_stage(ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth,unsigned n,unsigned buffers)
+{
+   test_layout l={buffers,unsigned(c->shared_consts_base_offset*4)};
+   nir_recompute_io_bases(fs,nir_var_shader_out);
+   nir_opt_constant_folding(fs);
+   nir_shader_instructions_pass(fs,resources,nir_metadata_control_flow,&l);
+   nir_opt_dce(fs);
+   nir_remove_dead_variables(fs,nir_var_mem_ssbo|nir_var_mem_ubo|nir_var_uniform|nir_var_mem_push_const,nullptr);
+   nir_shader_gather_info(fs,nir_shader_get_entrypoint(fs));
+   struct ir3_shader_options opt={};
+
+   ir3_finalize_nir(c,&opt.nir_options,fs);
+   if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && depth) er11_shadow(fs);
+   if (sel && fs->info.stage==MESA_SHADER_FRAGMENT && !depth) {
+      er11_select_cutout(fs);
+      unsigned samples = 0;
+      er11_split_tail(fs, &samples);
+      opt.cutout_samples = samples;
+   }
+   nir_validate_shader(fs,"offline");
+   auto *shader=ir3_shader_from_nir(c,fs,&opt);
+   struct ir3_shader_key key={};
+   auto *v=ir3_shader_create_variant(shader,&key,false);
+   REQUIRE(v);
+   auto &i=v->info;
+   printf("sel=%u lanes=%u IR3=%u regs=%u waves=%u spill=%u nop=%u pre=%u ss=%u sy=%u ss_wait=%u sy_wait=%u kill=%u outputs=%u buffers=%u\n",
+      sel,n,i.instrs_count,i.max_reg+1,i.max_waves,i.stp_count+i.ldp_count,i.nops_count,i.preamble_instrs_count,i.ss,i.sy,i.sstall,i.systall,v->has_kill,v->outputs_count,buffers);
+   ralloc_free(v);
+   ir3_shader_destroy(shader);
+}
+
+
+static void pair(ir3_compiler *c,const char *vp,const char *fp,bool depth)
+{
+   auto *vs=vp?read_stage(c,vp,MESA_SHADER_VERTEX):nullptr;
+   auto *fs=read_stage(c,fp,MESA_SHADER_FRAGMENT);
+   for (unsigned k=0;k<2;++k) {
+      auto *v=vs?nir_shader_clone(nullptr,vs):nullptr;
+      auto *f=nir_shader_clone(nullptr,fs);
+      unsigned n=k&&!depth?er11_opt_cutout(f):0;
+      if(k&&depth)er11_shadow(f);
+      unsigned vb=v?prelink(v,depth):0;
+      unsigned fb=prelink(f,depth);
+      if (v) {
+         nir_shader *both[]={v,f};
+         nir_opt_varyings_bulk(both,2,true,UINT32_MAX,UINT32_MAX,link_opts,c,nullptr);
+         compile_stage(c,v,k,depth,0,vb);
+      }
+      compile_stage(c,f,k,depth,n,fb);
+   }
+   if (vs) ralloc_free(vs);
+   ralloc_free(fs);
 }
 
 static void synthetic(struct ir3_compiler *c, const char *model, unsigned mode)
@@ -358,7 +394,12 @@ int main(int argc, char **argv)
          // A shadow pass may still declare unused color exports.
          const bool depth = !strcmp(argv[1],"--depth");
          REQUIRE(!depth || argc>2);
-         for (int j=depth?2:1;j<argc;j++) probe(c,argv[j],depth);
+         int first=depth?2:1;
+         const bool pairs=!strcmp(argv[first],"--pairs");
+         first+=pairs;
+         REQUIRE(first<argc && (!pairs || (argc-first)%2==0));
+         for (int j=first;j<argc;j+=pairs?2:1)
+            pair(c,pairs?argv[j]:nullptr,argv[j+pairs],depth);
       }
       ir3_compiler_destroy(c);
    }

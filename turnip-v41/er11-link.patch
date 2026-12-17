@@ -1,0 +1,103 @@
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 584a8f1..0d7a727 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -182,7 +182,10 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
+                             hole_size, low, high) &&
+              // Fixed offsets compete with adjacent vec4 groups and may
+              // add a preamble load. Preserve the ER8 grouping for them.
+-             !nir_src_is_const(low->src[1]) && !nir_src_is_const(high->src[1]);
++             !nir_src_is_const(low->src[1]) && !nir_src_is_const(high->src[1]) &&
++             // Linked vertex loads lose SS/SY latency hiding when grouped.
++             nir_cf_node_get_function(&low->instr.block->cf_node)
++                   ->function->shader->info.stage != MESA_SHADER_VERTEX;
+
+    unsigned byte_size = bit_size / 8;
+
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+index 1f4d59b..5621761 100644
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -74,7 +74,7 @@
+ struct ir3_sched_ctx {
+    struct ir3 *ir;
+    struct ir3_compiler *compiler;
+-   unsigned cutout_samples;
++   bool cutout;
+    struct ir3_block *block; /* the current block */
+    struct dag *dag;
+
+@@ -629,7 +629,7 @@ check_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+  * dEQP-GLES31.functional.atomic_counter.layout.reverse_offset.inc_dec.8_counters_5_calls_1_thread
+  */
+ static int
+-nearest_use(struct ir3_instruction *instr)
++nearest_use(struct ir3_instruction *instr, bool cutout)
+ {
+    unsigned nearest = ~0;
+    foreach_ssa_use (use, instr)
+@@ -641,7 +641,9 @@ nearest_use(struct ir3_instruction *instr)
+     * prefer to get these scheduled earlier, to unlock varying
+     * storage for more VS jobs:
+     */
+-   if (is_input(instr))
++   /* The compact cutouts are limited by dependent sample latency.
++    * Use actual first use for varyings here instead of boosting them. */
++   if (!cutout && is_input(instr))
+       nearest /= 2;
+
+    return nearest;
+@@ -734,8 +736,7 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+     * and prevents unacceptably large increases in register pressure from too
+     * many outstanding texture instructions.
+     */
+-   const unsigned sy_limit = ctx->cutout_samples == 4 ? 2 : 8;
+-   if (ctx->sy_index - ctx->first_outstanding_sy_index >= sy_limit && is_sy_producer(instr))
++   if (ctx->sy_index - ctx->first_outstanding_sy_index >= 8 && is_sy_producer(instr))
+       return true;
+
+    if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
+@@ -805,9 +806,9 @@ choose_instr_dec(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+       unsigned d = node_delay(ctx, n);
+
+       int live = live_effect(n->instr);
+-      /* A delayed pressure-neutral node can starve the first useful
+-       * sample. Leave delayed nodes in the general fallback queue. */
+-      if (live > 0 || (ctx->cutout_samples && d))
++      /* Let one scalar become live to unlock independent arithmetic
++       * while the selected cutout waits for a texture result. */
++      if (live > (ctx->cutout ? 1 : 0))
+          continue;
+
+       if (!check_instr(ctx, notes, n->instr))
+@@ -889,7 +890,7 @@ choose_instr_inc(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+     * register pressure.  So try to pick something which will
+     * be consumed soon:
+     */
+-   int64_t chosen_distance = 0;
++   unsigned chosen_distance = 0;
+
+    /* Pick the max delay of the remaining ready set. */
+    foreach_sched_node (n, &ctx->dag->heads) {
+@@ -910,11 +911,7 @@ choose_instr_inc(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes,
+       else
+          rank = INC_DISTANCE;
+
+-      int64_t distance = nearest_use(n->instr);
+-      /* For the longer chain prefer a ready producer on the critical
+-       * path. This only ranks legal candidates, never changes hazards. */
+-      if (ctx->cutout_samples == 4)
+-         distance -= n->max_delay;
++      unsigned distance = nearest_use(n->instr, ctx->cutout);
+
+       if (!chosen || rank > chosen_rank ||
+           (rank == chosen_rank && distance < chosen_distance)) {
+@@ -1365,7 +1362,7 @@ ir3_sched(struct ir3 *ir, unsigned cutout_samples)
+
+    ctx->ir = ir;
+    ctx->compiler = ir->compiler;
+-   ctx->cutout_samples = cutout_samples;
++   ctx->cutout = cutout_samples != 0;
+
+    foreach_block (block, &ir->block_list) {
+       foreach_instr (instr, &block->instr_list) {

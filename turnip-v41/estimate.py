@@ -54,16 +54,18 @@ SCENARIOS = {
     'high': Assumptions(.75,3.471,.85,10,.8,.75,.25,.75,.40,.06,1.)
 }
 
-# Matched A840 local offline fixture. Columns correspond to LABEL_MS.
+# A840 fixture linked using the actual VS/FS permutations. Columns
+# correspond to LABEL_MS. The VS is checked independently but gets no
+# time credit. Only the linked FS contributes to the projected savings.
 # IR3 instruction slots include inserted NOPs. To avoid credit for code
 # scheduled into more stalls, cap each gain by the variant with the IR3
 # soft delay estimates included. No direct conversion of slots to clocks.
 # Each row stores (old, new) for slots, estimated stalls and max waves.
 EXPORT_AB = (
-    ((311, 239), (107, 84), (32, 32)),
-    ((300, 236), (99, 75), (32, 32)),
-    ((311, 239), (107, 84), (32, 32)),
-    ((272, 266), (94, 91), (32, 32)),
+    ((300, 241), (88, 79), (32, 32)),
+    ((301, 236), (77, 68), (32, 32)),
+    ((300, 241), (88, 79), (32, 32)),
+    ((274, 265), (85, 87), (32, 32)),
 )
 
 def work_fraction(inst, stalls, waves):
@@ -91,8 +93,8 @@ EXTRA_MS = (
     (1.661, .645, .521),
 )
 EXTRA_AB = (
-    ((156,140), (49,32), (32,32)),
-    ((206,157), (134,90), (32,32)),
+    ((147,132), (28,19), (32,32)),
+    ((206,158), (134,90), (32,32)),
     ((134,99), (96,57), (32,32)),
 )
 # Debit increased preamble slots as if paid on every invocation.
