@@ -34,27 +34,42 @@ struct TileCache {
       std::array<T, N> layouts{};
    };
    Entry slots[32]{};
+   // Preserve the direct hit path. Keep evictions from alternating
+   // colour/depth layouts in a small, per-recording-thread victim cache.
+   Entry victims[4]{};
+   unsigned cursor{};
 
    bool get(const TileKey &key, T *out) const {
-      const auto &e = slots[key.index()];
-      const bool hit = e.valid && e.key == key;
+      const auto *found = &slots[key.index()];
+      if (!found->valid || !(found->key == key)) {
+         found = nullptr;
+         for (const auto &alt : victims) {
+            if (alt.valid && alt.key == key) {
+               found = &alt;
+               break;
+            }
+         }
+      }
+      const bool hit = found != nullptr;
 #ifdef ER16_PROFILE
       static thread_local unsigned probes, hits;
       hits += unsigned(hit);
-      if (++probes == 65536) {
-         std::fprintf(stderr, "ER16 profile tiles=%u hits=%u misses=%u\n", probes, hits, probes-hits);
+      if (++probes == 8192) {
+         std::fprintf(stderr, "GOW45 profile tiles=%u hits=%u misses=%u\n", probes, hits, probes-hits);
          probes = hits = 0;
       }
 #endif
       if (!hit)
          return false;
       for (unsigned i = 0; i < N; ++i)
-         out[i] = e.layouts[i];
+         out[i] = found->layouts[i];
       return true;
    }
 
    void put(const TileKey &key, const T *out) {
       auto &e = slots[key.index()];
+      if (e.valid && !(e.key == key))
+         victims[cursor++ & 3u] = e;
       e.key = key;
       for (unsigned i = 0; i < N; ++i)
          e.layouts[i] = out[i];
