@@ -24,11 +24,12 @@ meta["packageVersion"] = "ER15"
 meta["name"] = "Turnip V41 Elden Ring ER15"
 meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER15 for A8xx: Command allocation and confirmed KGSL polls. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
 if profile:
-    assert b"GOW46 constants allocated=" in binary
+    assert b"GOW47 MRT5" in binary
+    assert b"GOW47 IR3 compute" in binary
     assert b"GOW45 profile tiles=" in binary
-    meta.update(packageVersion="GOW46", name="Turnip V41 GOW2018 R46 G8",
-                description="Mesa da3f9ea A8xx ER16 with command-local shared constant packet reuse. GOW2018 R46.")
-target = out / ("Turnip_V41_GOW2018_R46.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
+    meta.update(packageVersion="GOW47", name="Turnip V41 GOW2018 R47 G8",
+                description="Mesa da3f9ea A8xx ER16 with GOW five-attachment exports and IR3 scheduling for texture-heavy compute. GOW2018 R47.")
+target = out / ("Turnip_V41_GOW2018_R47.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)
