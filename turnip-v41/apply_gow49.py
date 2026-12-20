@@ -16,9 +16,20 @@ s=change(s,'   std::atomic<uint32_t> refcount = 0; /* Reference count to prevent
 s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);',
 '''   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
    unsigned family49 = 0;
+   if (pass->subpass_count == 1 && pass->subpasses[0].color_count == 5) {
+      static thread_local unsigned seen49;
+      const auto &sp49 = pass->subpasses[0];
+      if (++seen49 <= 8 || (seen49 & 8191u) == 0)
+         fprintf(stderr, "GOW49 MRT5 seen=%u draws=%u attachments=%u slots=%u unused=%d ds=%u feedback=%d\\n",
+                 seen49,rp_state->drawcall_count,pass->attachment_count,sp49.resolve_count,
+                 int(gow49::unused_slots(sp49.resolve_attachments,sp49.resolve_count)),
+                 sp49.depth_stencil_attachment.attachment,int(sp49.feedback_loop_color || sp49.feedback_loop_ds));
+   }
    if (can_early_return && config.is_enabled(algorithm::PROFILED) &&
        !cmd_state->per_layer_render_area && pass->subpass_count == 1 &&
-       !pass->subpasses[0].resolve_count && !pass->subpasses[0].unresolve_count &&
+       !pass->subpasses[0].custom_resolve && !pass->subpasses[0].resolve_depth_stencil &&
+       gow49::unused_slots(pass->subpasses[0].resolve_attachments, pass->subpasses[0].resolve_count) &&
+       gow49::unused_slots(pass->subpasses[0].unresolve_attachments, pass->subpasses[0].unresolve_count) &&
        !pass->subpasses[0].feedback_loop_color && !pass->subpasses[0].feedback_loop_ds &&
        !pass->subpasses[0].raster_order_attachment_access &&
        pass->subpasses[0].depth_stencil_attachment.attachment < pass->attachment_count &&
@@ -36,7 +47,7 @@ s=change(s,'   rp_history &history = *history_handle;',
       history.gow49_family.store(family49, std::memory_order_relaxed);
       static thread_local unsigned batches49[6]{};
       if ((++batches49[family49] & 8191u) == 1)
-         fprintf(stderr,"GOW49 target=%u eligible=%u draws=%u hash=%llx\\n",
+         fprintf(stderr,"GOW49 fix1 target=%u eligible=%u draws=%u hash=%llx\\n",
                  family49,batches49[family49],rp_state->drawcall_count,(unsigned long long)history.hash);
    }''')
 s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);',

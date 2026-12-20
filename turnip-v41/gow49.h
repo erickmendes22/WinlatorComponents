@@ -3,6 +3,15 @@
 #include <cstdint>
 
 namespace gow49 {
+// Dynamic rendering reserves a resolve slot per color. An unused slot is
+// not an operation. Reject missing arrays and any actual resolve target.
+template<class Attachment>
+inline bool unused_slots(const Attachment* slots, unsigned count) {
+   if (count && !slots) return false;
+   for (unsigned i=0;i<count;++i)
+      if (slots[i].attachment != UINT32_MAX) return false;
+   return true;
+}
 // A target with one depth attachment or five colors and one depth attachment.
 // Keep short passes on the original path. Do not alter explicit driver policy.
 inline unsigned family(unsigned gen, unsigned width, unsigned height, unsigned layers,

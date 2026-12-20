@@ -4,6 +4,16 @@
 #include <cstdio>
 int main() {
    using namespace gow49;
+   struct Slot { uint32_t attachment; };
+   Slot slots[6];
+   for(auto& s:slots) s.attachment=UINT32_MAX;
+   assert(unused_slots<Slot>(nullptr,0));
+   assert(!unused_slots<Slot>(nullptr,5));
+   assert(unused_slots(slots,5) && family(8,1280,720,1,5,6,12)==5);
+   for(unsigned mask=0;mask<64;mask++){
+      for(unsigned j=0;j<6;j++) slots[j].attachment=(mask&(1u<<j))?j:UINT32_MAX;
+      for(unsigned n=0;n<=6;n++) assert(unused_slots(slots,n)==!(mask&((1u<<n)-1)));
+   }
    assert(family(8,1280,720,1,5,6,12)==5);
    assert(family(8,1280,720,1,0,1,200)==1);
    assert(!family(8,1280,720,1,0,1,4));
