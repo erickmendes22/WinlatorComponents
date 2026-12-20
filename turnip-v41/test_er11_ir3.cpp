@@ -2,6 +2,7 @@
 // Offline IR3 A/B test. No device, shader files or renderer required.
 // Optional local SPIR-V input uses a synthetic single-set resource layout.
 // Trusted local SPIR-V only. No cache is read or sent by CI.
+// --mrt5 fs... preserves all color exports and runs only sel=0.
 // [--depth] fs... or [--depth] --pairs vs fs [vs fs ...].
 // For an ER8 reference, link this harness with the baseline ir3_nir.c,
 // leave the cutout scheduler off (sel=0) and compare to the new sel=1.
@@ -53,6 +54,14 @@ static bool resources(nir_builder *b, nir_instr *ins, void *data)
    case nir_intrinsic_load_vulkan_descriptor: {
       auto *v=nir_vec3(b,nir_channel(b,i->src[0].ssa,0),nir_channel(b,i->src[0].ssa,1),nir_imm_int(b,0));
       nir_def_replace(&i->def,v);
+      return true;
+   }
+   case nir_intrinsic_store_ssbo:
+   case nir_intrinsic_ssbo_atomic:
+   case nir_intrinsic_ssbo_atomic_swap: {
+      unsigned k = i->intrinsic==nir_intrinsic_store_ssbo ? 1 : 0;
+      auto *h=nir_bindless_resource_ir3(b,32,nir_channel(b,i->src[k].ssa,1),.desc_set=0,.access=ACCESS_CAN_SPECULATE);
+      nir_src_rewrite(&i->src[k],h);
       return true;
    }
    case nir_intrinsic_load_ssbo: {
@@ -114,7 +123,7 @@ static nir_shader *read_stage(struct ir3_compiler *c, const char *path, mesa_sha
    return s;
 }
 
-static unsigned prelink(nir_shader *fs,bool depth)
+static unsigned prelink(nir_shader *fs,bool depth,bool mrt5)
 {
    nir_opt_peephole_select_options po = {};
    po.discard_ok=true;
@@ -136,7 +145,7 @@ static unsigned prelink(nir_shader *fs,bool depth)
    nir_lower_mem_access_bit_sizes(fs,&sizes);
    ir3_nir_lower_io(fs);
    if(fs->info.stage==MESA_SHADER_FRAGMENT) {
-      er6_prune_fs(fs,depth?255:24);
+      if (!mrt5) er6_prune_fs(fs,depth?255:24);
       nir_opt_move_discards_to_top(fs);
    }
    return buffers;
@@ -184,17 +193,17 @@ static void compile_stage(ir3_compiler *c,nir_shader *fs,unsigned sel,bool depth
 }
 
 
-static void pair(ir3_compiler *c,const char *vp,const char *fp,bool depth)
+static void pair(ir3_compiler *c,const char *vp,const char *fp,bool depth,bool mrt5)
 {
    auto *vs=vp?read_stage(c,vp,MESA_SHADER_VERTEX):nullptr;
    auto *fs=read_stage(c,fp,MESA_SHADER_FRAGMENT);
-   for (unsigned k=0;k<2;++k) {
+   for (unsigned k=0;k<(mrt5?1u:2u);++k) {
       auto *v=vs?nir_shader_clone(nullptr,vs):nullptr;
       auto *f=nir_shader_clone(nullptr,fs);
       unsigned n=k&&!depth?er11_opt_cutout(f):0;
       if(k&&depth)er11_shadow(f);
-      unsigned vb=v?prelink(v,depth):0;
-      unsigned fb=prelink(f,depth);
+      unsigned vb=v?prelink(v,depth,mrt5):0;
+      unsigned fb=prelink(f,depth,mrt5);
       if (v) {
          nir_shader *both[]={v,f};
          nir_opt_varyings_bulk(both,2,true,UINT32_MAX,UINT32_MAX,link_opts,c,nullptr);
@@ -650,12 +659,14 @@ int main(int argc, char **argv)
          // A shadow pass may still declare unused color exports.
          const bool depth = !strcmp(argv[1],"--depth");
          REQUIRE(!depth || argc>2);
-         int first=depth?2:1;
+         const bool mrt5 = !strcmp(argv[1],"--mrt5");
+         int first=(depth || mrt5)?2:1;
+         REQUIRE(first<argc);
          const bool pairs=!strcmp(argv[first],"--pairs");
          first+=pairs;
          REQUIRE(first<argc && (!pairs || (argc-first)%2==0));
          for (int j=first;j<argc;j+=pairs?2:1)
-            pair(c,pairs?argv[j]:nullptr,argv[j+pairs],depth);
+            pair(c,pairs?argv[j]:nullptr,argv[j+pairs],depth,mrt5);
       }
       ir3_compiler_destroy(c);
    }
