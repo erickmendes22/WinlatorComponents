@@ -141,3 +141,27 @@ edit(p,"""       device->physical_device->info->chip == 8 && framebuffer->layers
        ((framebuffer->width == 1280 && framebuffer->height == 720) ||
         (framebuffer->width == 4096 && framebuffer->height == 4096)))""","""       er19::unified(device->physical_device->info->chip) && framebuffer->layers == 1 &&
        !cmd_state->per_layer_render_area && framebuffer->width >= 320 && framebuffer->height >= 180)""")
+
+# The pinned recipe's literal A810 match predates has_ray_intersection.
+# Check the actual profile boundaries, including the shared A812 aliases.
+table = vk.parent / "common" / "freedreno_devices.py"
+src = table.read_text()
+i = src.index('GPUId(chip_id=0x44010000,')
+j = src.index('add_gpus([', i)
+block = src[i:j]
+if '0x44010200,' not in block or 'a8xx_vpc_cache_sm' not in block:
+    raise ValueError('Unexpected A810/812 profile')
+field = '            has_fs_tex_prefetch = False,'
+if 'disable_gmem = True,' not in block:
+    if block.count(field) != 1:
+        raise ValueError('A810/812 GPUProps changed')
+    block = block.replace(field,field+'\n            disable_gmem = True,')
+    src = src[:i] + block + src[j:]
+    table.write_text(src)
+compile(src,str(table),'exec')
+for chip in ('0x44010000','0x44010200','0x44030a20','0x44050001','0x44050a31','0x44051431'):
+    pos = src.lower().index('chip_id=' + ('0xffff44050a31' if chip=='0x44050a31' else chip) + ',')
+    profile = src[pos:src.index('    ))',pos)]
+    if ('disable_gmem = True,' in profile) != (chip in ('0x44010000','0x44010200','0x44030a20')):
+        raise ValueError('Unexpected GMEM availability on '+chip)
+print('ER19 verified GMEM restrictions for A810/A812/A829 and auto modes for A830/A840/A850')
