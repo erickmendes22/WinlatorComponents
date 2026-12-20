@@ -138,6 +138,8 @@ MESON
     "$BOOST_OUTPUT/test-er6" | tee "$BOOST_OUTPUT/er6-test.txt"
     python3 -B "$BOOST_ROOT/er19.py"
     python3 -B "$BOOST_ROOT/test_er19.py"
+    python3 -B "$BOOST_ROOT/er20.py"
+    python3 -B "$BOOST_ROOT/test_er20.py"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
