@@ -20,13 +20,11 @@ assert "da3f9ea9b11fc3cf1967a4893a6a78d284652d52" in meta["description"], meta
 assert b"libc.so.6\x00" not in binary
 assert b"ER15 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
 assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER10 KGSL", b"ER10 FS", b"ER10 extra"))
-meta["packageVersion"] = "ER15"
-meta["name"] = "Turnip V41 Elden Ring ER15"
-meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER15 for A8xx: Command allocation and confirmed KGSL polls. Direct graphics packets, inline compute constants and immutable compute uploads. IR3 combined loads and normalized G-buffer exports. Original precision and resolution."
 if profile:
     assert b"ER16 profile tiles=" in binary
-    meta.update(packageVersion="ER16-profile", name="Turnip V41 Elden Ring ER16 Profile G8",
-                description="Diagnostic for Daedalus 0.2.33. Mesa da3f9ea A8xx ER15 + exact tile reuse with per-thread counters. No performance target certified.")
+meta.update(packageVersion="ER19", name="Turnip V41 Elden Ring ER19 A7xx A8xx",
+            description="Mesa da3f9ea. Unified Adreno 7xx and 8xx. Adaptive render modes, shared tile cache, A750 vertex and selected A8xx shader optimizations.")
+# Keep the paths consumed by the existing CI jobs.
 target = out / ("Turnip_V41_Elden_Ring_ER16-profile.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
