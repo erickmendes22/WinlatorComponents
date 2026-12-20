@@ -1,4 +1,4 @@
-name: Turnip V41 GOW2018 R47
+name: Turnip V41 GOW2018 R49
 on:
   push:
     branches: [turnip-gow2018-r45]
@@ -17,6 +17,8 @@ jobs:
           fetch-depth: 2
       - name: Validate performance checks
         run: |
+          c++ -std=c++17 -Wall -Werror -O2 -fsanitize=undefined turnip-v41/test_gow49.cpp -o "$RUNNER_TEMP/gow49"
+          "$RUNNER_TEMP/gow49"
           python3 turnip-v41/test_performance.py
           bash -n turnip-v41/build.sh
       - name: Check replay parser and two-thread batch lifetime
@@ -67,7 +69,7 @@ jobs:
           retention-days: 7
   profile-android:
     needs: [validate, host-tests]
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[GOW47]')
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[GOW49]')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -98,14 +100,14 @@ jobs:
           bash turnip-v41/build.sh "$RUNNER_TEMP/v41" --profile
       - name: Check ELF dynamic dependencies
         run: |
-          unzip -p turnip-v41/dist/Turnip_V41_GOW2018_R47.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
+          unzip -p turnip-v41/dist/Turnip_V41_GOW2018_R49.zip libvulkan_freedreno.so > "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -h "$RUNNER_TEMP/libvulkan_freedreno.so"
           readelf -d "$RUNNER_TEMP/libvulkan_freedreno.so" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -q 'Shared library: \[libc.so\]' "$RUNNER_TEMP/elf-dynamic.txt"
           ! grep -q 'libc.so.6' "$RUNNER_TEMP/elf-dynamic.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnip-V41-GOW2018-R47
+          name: Turnip-V41-GOW2018-R49
           path: |
             turnip-v41/dist/install/meta.json
             turnip-v41/dist/install/libvulkan_freedreno.so

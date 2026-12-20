@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <cstdint>
+
+namespace gow49 {
+// A target with one depth attachment or five colors and one depth attachment.
+// Keep short passes on the original path. Do not alter explicit driver policy.
+inline unsigned family(unsigned gen, unsigned width, unsigned height, unsigned layers,
+                       unsigned colors, unsigned count, unsigned draws) {
+   if (gen != 8 || width != 1280 || height != 720 || layers != 1 || draws < 5)
+      return 0;
+   if (colors == 5 && count == 6) return 5;
+   if (!colors && count == 1) return 1;
+   return 0;
+}
+// Preserve exploration and the driver's lock rules. Only accelerate convergence
+// when two independently measured running averages differ by at least 12.5%.
+inline unsigned probability(unsigned current, uint64_t sys, uint64_t tile,
+                            uint64_t ns, uint64_t nt) {
+   if (!sys || !tile || ns < 8 || nt < 8 || current == 0 || current >= 100)
+      return current;
+   if (sys > tile && sys - tile > tile / 8 && current > 5) return 5;
+   if (tile > sys && tile - sys > sys / 8 && current < 95) return 95;
+   return current;
+}
+inline unsigned distance(unsigned fetch, unsigned lod, unsigned stores) {
+   if (stores != 2) return 0;
+   if (fetch == 10 && lod == 3) return 128;
+   if ((fetch == 11 && (lod == 6 || lod == 9)) || (fetch == 14 && lod == 6))
+      return 4;
+   return 0;
+}
+}
