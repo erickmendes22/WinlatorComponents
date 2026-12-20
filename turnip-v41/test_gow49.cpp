@@ -36,5 +36,27 @@ int main() {
       }
    }
    assert(probability(50,100,200,8,8)==95 && probability(50,200,100,8,8)==5);
+   struct Pass {
+      unsigned attachment_count;
+      struct { Slot color_attachments[5]; } subpasses[1];
+      struct { bool load,store; unsigned clear_mask,samples; } attachments[6];
+   } p{};
+   p.attachment_count=6;
+   for(unsigned i=0;i<5;i++) {
+      p.subpasses[0].color_attachments[i].attachment=i;
+      p.attachments[i]={true,true,0,1};
+   }
+   assert(direct49(&p,5,5) && direct49(&p,5,96));
+   assert(!direct49(&p,1,12) && !direct49(&p,5,97));
+   for(unsigned i=0;i<5;i++) {
+      auto& a=p.attachments[i];
+      a.store=false; assert(!direct49(&p,5,16)); a.store=true;
+      a.load=false; assert(!direct49(&p,5,16)); a.load=true;
+      a.clear_mask=1; assert(!direct49(&p,5,16)); a.clear_mask=0;
+      a.samples=4; assert(!direct49(&p,5,16)); a.samples=1;
+      p.subpasses[0].color_attachments[i].attachment=UINT32_MAX;
+      assert(!direct49(&p,5,16));
+      p.subpasses[0].color_attachments[i].attachment=i;
+   }
    puts("GOW49 policy PASS");
 }

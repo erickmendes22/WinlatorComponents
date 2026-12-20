@@ -32,6 +32,19 @@ inline unsigned probability(unsigned current, uint64_t sys, uint64_t tile,
    if (tile > sys && tile - sys > sys / 8 && current < 95) return 95;
    return current;
 }
+// Keep preserved five-target passes in system memory to avoid reloading
+// and writing back entire tile sets. No change to load/store semantics.
+template<class Pass>
+inline bool direct49(const Pass *p, unsigned family, unsigned draws) {
+   if (family!=5 || draws<5 || draws>96 || p->attachment_count!=6) return false;
+   for (unsigned i=0;i<5;i++) {
+      const auto idx=p->subpasses[0].color_attachments[i].attachment;
+      if (idx>=6) return false;
+      const auto &a=p->attachments[idx];
+      if (!a.load || !a.store || a.clear_mask || a.samples!=1) return false;
+   }
+   return true;
+}
 inline unsigned distance(unsigned fetch, unsigned lod, unsigned stores) {
    if (stores != 2) return 0;
    if (fetch == 10 && lod == 3) return 128;
