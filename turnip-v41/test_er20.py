@@ -72,3 +72,31 @@ with tempfile.TemporaryDirectory() as tmp:
     env.pop("TU_AUTOTUNE_ALGO",None)
     subprocess.run([str(exe)],env=env,check=True)
     subprocess.run([str(exe)],env=dict(env,TU_AUTOTUNE_ALGO="profiled"),check=True)
+
+# Compile both production shader predicates, isolating the three-RT gate.
+pipeline=Path("src/freedreno/vulkan/tu_pipeline.cc").read_text()
+a=pipeline.index("         fs.er11_sat_exports = er20_three")
+b=pipeline.index(";",a)+1
+c=pipeline.index("            (fs.er11_sat_exports || fs.er11_shadow_opt ||",b)
+d=pipeline.index("&&\n            stage_infos",c)
+code = """
+#include "er19.h"
+#include "er20.h"
+#include <cassert>
+int main() {
+  unsigned ids[]={0x44050000,0x44050001,0x44050100,0x44010000,0x44010200,
+     0x44030000,0x44050a31,0x44051431,0x44050a21,0x44041430,0x44030a00,0x44030a20};
+  for(unsigned i=0;i<12;i++) for(unsigned j=0;j<4;j++){
+    unsigned chip_id=ids[i];
+    bool er20_three=j&1;
+    struct {bool er11_sat_exports,er11_shadow_opt;} fs={false,bool(j&2)};
+""" + pipeline[a:b] + "\n    bool vertex="+pipeline[c:d]+""";
+    assert(fs.er11_sat_exports == (i>=6 && er20_three));
+    assert(vertex == (fs.er11_shadow_opt || ((i<3 || i>=6) && er20_three)));
+  }
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    exe=Path(tmp)/"shader20"
+    subprocess.run(["c++","-std=c++17","-Wall","-Werror","-Isrc/freedreno/vulkan","-x","c++","-","-o",str(exe)],input=code,text=True,check=True)
+    subprocess.run([str(exe)],check=True)

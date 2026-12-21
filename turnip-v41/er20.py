@@ -90,3 +90,16 @@ edit('tu_cmd_buffer.cc','   if (use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key
    if constexpr (CHIP == A7XX || CHIP == A8XX)
       cmd_buffer->device->autotune->observe_er20(cmd_buffer, &rp_ctx, er20_sys);
    if (er20_sys)''')
+
+# Reuse the existing vertex cache-key bit without changing Gen1 fragment exports.
+p = "tu_pipeline.cc"
+edit(p,'#include "er19.h"','#include "er19.h"\n#include "er20.h"')
+edit(p, "         fs.er11_sat_exports = fixed_exports && !er19::small8(chip_id) &&",
+        "         const bool er20_three = fixed_exports &&")
+edit(p, "         fs.force_sample_interp = false;\n         const unsigned n = g.rp->color_attachment_count;",
+        """         fs.er11_sat_exports = er20_three && !er19::small8(chip_id);
+         fs.force_sample_interp = false;
+         const unsigned n = g.rp->color_attachment_count;""")
+edit(p, "            (fs.er11_sat_exports || fs.er11_shadow_opt) &&",
+        """            (fs.er11_sat_exports || fs.er11_shadow_opt ||
+             (er20_three && er20::target(chip_id))) &&""")
