@@ -39,8 +39,14 @@ edit(p,region(p,'      if (builder->device->physical_device->info->chip == 7 && 
 edit(p,'fs.er11_sat_exports = er20_three && !er19::small8(chip_id);',
      'fs.er11_sat_exports = er20_three && (!er19::small8(chip_id) || er20::target(chip_id));')
 edit(p,'(fs.er11_sat_exports || fs.er11_shadow_opt ||\n             (er20_three && er20::target(chip_id)))',
-     '(fs.er11_sat_exports || fs.er11_shadow_opt)')
+     # ER19 enabled only the D16 vertex pass on A830. Keep ER21 cutouts.
+     '''(fs.er11_shadow_opt ||
+             (fs.er11_sat_exports && chip_id != 0x44050000u && chip_id != 0x44050001u))''')
 p='tu_shader.cc'
+# Also reject the pass at consumption on Gen7, including cached keys.
+edit(p,'if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt)',
+     '''if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt &&
+       dev->physical_device->info->chip == 8)''')
 edit(p,'#include "er11_sat.h"', '#include "er11_sat.h"\n#include "er20.h"')
 for stage in ['stage','nir->info.stage']:
     old='if ('+stage+' == MESA_SHADER_FRAGMENT && key->er11_sat_exports)'

@@ -60,3 +60,58 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'er21'
     subprocess.run(['c++','-O2','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all','-Iinclude','-Isrc/freedreno/vulkan','-x','c++','-','-o',str(exe)],input=src,text=True,check=True)
     subprocess.run([str(exe)],check=True)
+
+# Compile the generated shader key, including the real stage guards.
+key = 'keys[MESA_SHADER_VERTEX].er11_vertex_opt ='
+assert pipe.count(key) == 1
+vs = pipe.split(key, 1)[1].split(';', 1)[0]
+start=fs.index('if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt &&')
+gate=fs[start:fs.index('NIR_PASS(_, nir, er11_vertex_select);',start)]
+check = """
+#include "er19.h"
+#include "er20.h"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+enum { MESA_SHADER_VERTEX, MESA_SHADER_TESS_CTRL, MESA_SHADER_TESS_EVAL, MESA_SHADER_GEOMETRY };
+int main() {
+   for(unsigned gen : {7u,8u}) for(unsigned mode=0; mode<4; mode++) {
+      struct Info { unsigned chip; } info{gen};
+      struct Gpu { Info *info; } gpu{&info};
+      struct Dev { Gpu *physical_device; } device{&gpu};
+      struct N { struct { int stage; } info; } shader{{int(mode&1)}};
+      struct Key { bool er11_vertex_opt; } k{bool(mode&2)};
+      auto *dev=&device; auto *nir=&shader; auto *key=&k;
+      bool ran=false;
+""" + gate + """ran=true;
+      assert(ran==(gen==8 && mode==2));
+   }
+   unsigned cases=0, changed=0;
+   unsigned ids[]={0x44050000,0x44050001,0x44050100,0x44050a21,0x44050a31,
+                   0x44051431,0x44010000,0x44010200,0x44030000,0x44030a00,
+                   0x44030a20,0x44041430};
+   for (unsigned chip_id : ids) for (unsigned mask=0; mask<16; ++mask)
+   for (unsigned pass=0; pass<3; ++pass) {
+      bool stage_infos[4]={bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8)};
+      bool er20_three=pass==1;
+      struct {bool er11_sat_exports, er11_shadow_opt;} fs={false,pass==2};
+""" + pipe[a:b] + """
+      bool vertex=""" + vs + """;
+      bool a830=chip_id==0x44050000 || chip_id==0x44050001;
+      bool frag=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
+      bool before=mask==1 && (frag || pass==2);
+      bool expected=a830 ? (mask==1 && pass==2) : before;
+      assert(fs.er11_sat_exports==frag && vertex==expected);
+      ++cases;
+      changed+=before!=vertex;
+   }
+   assert(changed==2);
+   printf("A830 vertex guard: %u cases, %u changes\\n",cases,changed);
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    exe=Path(tmp)/'vertex'
+    subprocess.run(['c++','-std=c++17','-O2','-Wall','-Werror','-fsanitize=undefined',
+                    '-fno-sanitize-recover=all','-Isrc/freedreno/vulkan','-x','c++',
+                    '-','-o',str(exe)],input=check,text=True,check=True)
+    subprocess.run([str(exe)],check=True)
