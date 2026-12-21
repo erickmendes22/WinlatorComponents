@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: MIT
 from pathlib import Path
-import os
-variant=os.environ.get("GOW51_VARIANT","A")
-assert variant in ("A","B")
 from shutil import copyfile
 root=Path('src/freedreno/vulkan')
 copyfile(Path(__file__).with_name('gow49.h'),root/'gow49.h')
@@ -66,26 +63,25 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                        (unsigned long long)ticks_to_us(sysmem_ema.get()),
                        (unsigned long long)ticks_to_us(gmem_ema.get()),sysmem_prob);
          }
-         if(family49 && !locked && !immediate && sysmem_ema.count>=5 && gmem_ema.count>=5)
-            sysmem_prob=gow49::adapt51(family49,sysmem_prob,sysmem_ema.get(),gmem_ema.get(),
-                                       sysmem_ema.count,gmem_ema.count);
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
-if variant=="B":
-    s=change(s,'      if (family49) return std::nullopt;','''      if (family49==5 && rp_state->drawcall_count<=96) {
-         static thread_local unsigned count51;
-         if ((++count51 & 8191u)==1)
-            fprintf(stderr,"GOW51B MRT5 sysmem draws=%u\\n",rp_state->drawcall_count);
-         early_return_reason="GOW51B MRT5";
-         return render_mode::SYSMEM;
-      }
-      if (family49) return std::nullopt;''')
 p.write_text(s)
 
-for name in ('gow51.h','gow50.h','selector.h','quad50.h'):
+ir=root.parent/'ir3'
+copyfile(Path(__file__).with_name('gow52.h'),ir/'gow52.h')
+def replace_ir(file,old,new):
+    target=ir/file
+    target.write_text(change(target.read_text(),old,new))
+replace_ir('ir3_shader.h','   bool gow47_tex;', '   bool gow47_tex;\n   uint8_t gow52;')
+replace_ir('ir3.h','int ir3_sched(struct ir3 *ir, unsigned cutout_samples);',
+           'int ir3_sched(struct ir3 *ir, unsigned cutout_samples, unsigned schedule_id);')
+replace_ir('ir3_compiler_nir.c','ir3_sched(ir, so->shader_options.cutout_samples);',
+           'ir3_sched(ir, so->shader_options.cutout_samples, so->shader_options.gow52);')
+
+for name in ('gow50.h' ,'selector.h','quad50.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
-s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#include "gow51.h"')
+s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#define GOW52_NIR\n#include "../ir3/gow52.h"\n#undef GOW52_NIR')
 s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.workgroup_size[0] == 64 &&
        nir->info.workgroup_size[1] == 1 && nir->info.workgroup_size[2] == 1) {
@@ -113,11 +109,14 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    const unsigned comparisons50 = gow50::prune(nir);
    const unsigned tables50 = gow50::selectors(nir);
    const unsigned lanes50 = gow50::quads(nir);
-   gow51::tune(nir);
+   const unsigned schedule52 = nir->info.stage == MESA_SHADER_FRAGMENT && key->gow47 ?
+      gow52_select(nir) : 0;
    if (comparisons50 || tables50 || lanes50) {
       static thread_local unsigned changed50;
       if (++changed50<=64)
          fprintf(stderr,"GOW50 NIR comparisons=%u tables=%u quad=%u\\n",
                  comparisons50,tables50,lanes50);
    }''')
+s=change(s,'      .shadow_samples = static_cast<uint8_t>(shadow_samples),',
+         '      .shadow_samples = static_cast<uint8_t>(shadow_samples),\n      .gow52 = static_cast<uint8_t>(schedule52),')
 p.write_text(s)

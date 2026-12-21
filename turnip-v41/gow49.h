@@ -53,17 +53,3 @@ inline unsigned distance(unsigned fetch, unsigned lod, unsigned stores) {
    return 0;
 }
 }
-namespace gow49 {
-// Keep probing in both directions, and leave ties to the standard policy.
-inline unsigned adapt51(unsigned f,unsigned current,uint64_t sys,uint64_t tile,
-                        uint64_t ns,uint64_t nt) {
-   if(!sys || !tile || !current || current>=100)return current;
-   if(f==5 && ns>=5 && nt>=5 && tile>sys && tile-sys>sys/3)
-      return 99;
-   if(f==1 && ns>=5 && nt>=5) {
-      if(tile>sys && tile-sys>sys/4 && current<95)return 95;
-      if(sys>tile && sys-tile>tile/4 && current>5)return 5;
-   }
-   return current;
-}
-}
