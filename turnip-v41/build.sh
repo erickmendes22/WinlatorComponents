@@ -13,7 +13,7 @@ test "$(git -C "$RECIPE" rev-parse HEAD)" = bd4d551b3bc41a97efe6f54c8314678f3ed3
 MODE="${2:-release}"
 case "$MODE" in
     --host-tests) ;;
-    --profile) export ER16_DIAGNOSTIC=1 ;;
+    --profile) ;;
     release) python3 "$ROOT/estimate.py" --release ;;
     *) exit 2 ;;
 esac
@@ -87,9 +87,6 @@ ER8_INPUTS
     git apply "$BOOST_ROOT/er15.patch"
     git apply "$BOOST_ROOT/er16-tiling.patch"
     cp "$BOOST_ROOT/er16_tiling.h" src/freedreno/vulkan/
-    if [[ "${ER16_DIAGNOSTIC:-0}" == 1 ]]; then
-        sed -i '1i#define ER16_PROFILE 1' src/freedreno/vulkan/er16_tiling.h
-    fi
     python3 -B "$BOOST_ROOT/test_er16_tiles.py" "$PWD" --sanitize
     python3 -B "$BOOST_ROOT/test_er16_tiles.py" "$PWD" | tee "$BOOST_OUTPUT/tiles16.txt"
     cp "$BOOST_ROOT"/{er15.h,er15_poll.h} src/freedreno/vulkan/
@@ -136,10 +133,13 @@ endif
 MESON
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$BOOST_ROOT/test_er6.cc" -o "$BOOST_OUTPUT/test-er6"
     "$BOOST_OUTPUT/test-er6" | tee "$BOOST_OUTPUT/er6-test.txt"
+    python3 -B "$BOOST_ROOT/er21.py" capture "$BOOST_OUTPUT"
     python3 -B "$BOOST_ROOT/er19.py"
     python3 -B "$BOOST_ROOT/test_er19.py"
     python3 -B "$BOOST_ROOT/er20.py"
     python3 -B "$BOOST_ROOT/test_er20.py"
+    python3 -B "$BOOST_ROOT/er21.py" apply "$BOOST_OUTPUT"
+    python3 -B "$BOOST_ROOT/test_er21.py" "$BOOST_OUTPUT"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
@@ -168,7 +168,7 @@ if sys.argv[2] == "--host-tests":
     host="$BOOST_OUTPUT/host-fdl"
     (cd "$host" && python3 "$BOOST_ROOT/offline_link.py")
     ninja -C "$host" -t targets all > "$host/targets.txt"
-    for unit in tu_cmd_buffer tu_pipeline tu_shader tu_descriptor_set tu_autotune tu_queue tu_knl_kgsl tu_util ir3_nir; do
+    for unit in tu_cmd_buffer tu_pipeline tu_shader tu_descriptor_set tu_autotune tu_queue tu_knl_kgsl tu_util tu_pass ir3_nir; do
         target=$(awk -F: -v name="$unit" '$1 ~ ("/" name "[.]cc?[.]o$") {print $1; exit}' "$host/targets.txt")
         test -n "$target"
         ninja -C "$host" "$target"
