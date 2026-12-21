@@ -29,9 +29,13 @@ if profile:
     assert b"GOW45 profile tiles=" in binary
     assert b"GOW49 fix1 target" in binary and b"GOW49 timing" in binary and b"GOW49 compute" in binary
     assert b"GOW50 NIR comparisons=" in binary
-    meta.update(packageVersion="GOW50", name="Turnip V41 GOW2018 R50 G8",
-                description="Mesa da3f9ea A8xx ER16, R49 Fix 1 base with bounded compute loops, lane-local lookups and quad shuffles for GOW2018 R49.")
-target = out / ("Turnip_V41_GOW2018_R50.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
+    import os
+    variant=os.environ.get("GOW51_VARIANT","A")
+    assert variant in ("A","B") and b"GOW51 NIR" in binary
+    assert (b"GOW51B MRT5" in binary)==(variant=="B")
+    meta.update(packageVersion="GOW51"+variant, name="Turnip V41 GOW2018 R51"+variant+" G8",
+                description="Mesa da3f9ea A8xx ER16, R50 plus integer CSE, grouped reads and adaptive depth. MRT5 "+("adaptive" if variant=="A" else "direct up to 96 draws")+" for GOW2018 R49.")
+target = out / ("Turnip_V41_GOW2018_R51.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)

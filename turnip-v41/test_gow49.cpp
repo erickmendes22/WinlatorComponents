@@ -2,6 +2,7 @@
 #include "gow49.h"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 int main() {
    using namespace gow49;
    struct Slot { uint32_t attachment; };
@@ -58,5 +59,22 @@ int main() {
       assert(!direct49(&p,5,16));
       p.subpasses[0].color_attachments[i].attachment=i;
    }
-   puts("GOW49 policy PASS");
+   for(unsigned n=0;n<=10;n++) {
+      assert(adapt51(5,50,90,200,n,n)==(n<5?50:99));
+      assert(adapt51(1,50,90,200,n,n)==(n<5?50:95));
+      assert(adapt51(1,50,200,90,n,n)==(n<5?50:5));
+   }
+   for(unsigned x=0;x<=100;++x) {
+      assert(adapt51(5,x,90,120,10,10)==x);
+      assert(adapt51(1,x,100,110,10,10)==x);
+      assert(adapt51(0,x,10,500,10,10)==x);
+      assert(adapt51(1,x,0,100,10,10)==x);
+   }
+   uint32_t x=UINT32_MAX;
+   for(unsigned j=0;j<1000000;j++){
+      x=x*1664525u+1013904223u;
+      for(uint32_t c : {0u,1u,2u,3u,4u,UINT32_MAX,x+1u})
+         assert((x+1u==c)==(x==c-1u));
+   }
+   puts("GOW51 policy and integer comparison PASS");
 }

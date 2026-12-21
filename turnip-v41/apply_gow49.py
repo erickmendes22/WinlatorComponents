@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: MIT
 from pathlib import Path
+import os
+variant=os.environ.get("GOW51_VARIANT","A")
+assert variant in ("A","B")
 from shutil import copyfile
 root=Path('src/freedreno/vulkan')
 copyfile(Path(__file__).with_name('gow49.h'),root/'gow49.h')
@@ -63,14 +66,26 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                        (unsigned long long)ticks_to_us(sysmem_ema.get()),
                        (unsigned long long)ticks_to_us(gmem_ema.get()),sysmem_prob);
          }
+         if(family49 && !locked && !immediate && sysmem_ema.count>=5 && gmem_ema.count>=5)
+            sysmem_prob=gow49::adapt51(family49,sysmem_prob,sysmem_ema.get(),gmem_ema.get(),
+                                       sysmem_ema.count,gmem_ema.count);
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
+if variant=="B":
+    s=change(s,'      if (family49) return std::nullopt;','''      if (family49==5 && rp_state->drawcall_count<=96) {
+         static thread_local unsigned count51;
+         if ((++count51 & 8191u)==1)
+            fprintf(stderr,"GOW51B MRT5 sysmem draws=%u\\n",rp_state->drawcall_count);
+         early_return_reason="GOW51B MRT5";
+         return render_mode::SYSMEM;
+      }
+      if (family49) return std::nullopt;''')
 p.write_text(s)
 
-for name in ('gow50.h','selector.h','quad50.h'):
+for name in ('gow51.h','gow50.h','selector.h','quad50.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
-s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"')
+s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#include "gow51.h"')
 s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.workgroup_size[0] == 64 &&
        nir->info.workgroup_size[1] == 1 && nir->info.workgroup_size[2] == 1) {
@@ -98,6 +113,7 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    const unsigned comparisons50 = gow50::prune(nir);
    const unsigned tables50 = gow50::selectors(nir);
    const unsigned lanes50 = gow50::quads(nir);
+   gow51::tune(nir);
    if (comparisons50 || tables50 || lanes50) {
       static thread_local unsigned changed50;
       if (++changed50<=64)
