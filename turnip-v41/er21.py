@@ -37,9 +37,9 @@ edit(p,region(p,'      if (builder->device->physical_device->info->chip == 7 && 
                 '      if (builder->device->physical_device->info->chip == 8 &&'),'')
 # Keep the fragment transformation independent of vertex selection.
 edit(p,'fs.er11_sat_exports = er20_three && !er19::small8(chip_id);',
-     'fs.er11_sat_exports = er20_three && (!er19::small8(chip_id) || er20::target(chip_id));')
+     'fs.er11_sat_exports = er20_three && (!er19::small8(chip_id) || chip_id == 0x44050100u);')
 edit(p,'(fs.er11_sat_exports || fs.er11_shadow_opt ||\n             (er20_three && er20::target(chip_id)))',
-     # ER19 enabled only the D16 vertex pass on A830. Keep ER21 cutouts.
+     # ER19 enabled only the D16 vertex pass on A830. Keep ER21 cutouts on A831.
      '''(fs.er11_shadow_opt ||
              (fs.er11_sat_exports && chip_id != 0x44050000u && chip_id != 0x44050001u))''')
 p='tu_shader.cc'

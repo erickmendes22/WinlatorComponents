@@ -22,8 +22,8 @@ assert b"ER15 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
 assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER10 KGSL", b"ER10 FS", b"ER10 extra"))
 assert b"ER22 recorded SYSMEM=" in binary
 assert b"ER20 %s %s depth=" not in binary and b"ER16 profile tiles=" not in binary
-meta.update(packageVersion="ER22-V1", name="Turnip V41 Elden Ring ER22 V1",
-            description="Mesa da3f9ea. A7xx standard vertices. A830 ER19 vertex policy. ER22 fragment and render-mode policies preserved.")
+meta.update(packageVersion="ER22-V2", name="Turnip V41 Elden Ring ER22 V2",
+            description="Mesa da3f9ea. A7xx standard vertices. A830 ER19 vertex and cutout policy. ER22 render modes preserved.")
 # Keep the paths consumed by the existing CI jobs.
 target = out / ("Turnip_V41_Elden_Ring_ER16-profile.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:

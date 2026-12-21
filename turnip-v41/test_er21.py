@@ -53,7 +53,7 @@ for(unsigned f=0;f<8;f++) {
    bool enabled=false;
    '''+fs[a1:b1]+'''enabled=true;
    assert(enabled==bool(stage && er20_three && chip_id!=0x44030000 &&
-      (chip_id==0x44050a31 || chip_id==0x44051431 || (f&2))));
+      (chip_id==0x44050a31 || chip_id==0x44051431 || (chip_id==0x44050100 && (f&2)))));
 }
 unsigned checks=0;''')
 with tempfile.TemporaryDirectory() as tmp:
@@ -86,7 +86,7 @@ int main() {
 """ + gate + """ran=true;
       assert(ran==(gen==8 && mode==2));
    }
-   unsigned cases=0, changed=0;
+   unsigned cases=0, changed=0, fragment_keys=0;
    unsigned ids[]={0x44050000,0x44050001,0x44050100,0x44050a21,0x44050a31,
                    0x44051431,0x44010000,0x44010200,0x44030000,0x44030a00,
                    0x44030a20,0x44041430};
@@ -98,15 +98,17 @@ int main() {
 """ + pipe[a:b] + """
       bool vertex=""" + vs + """;
       bool a830=chip_id==0x44050000 || chip_id==0x44050001;
-      bool frag=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
-      bool before=mask==1 && (frag || pass==2);
-      bool expected=a830 ? (mask==1 && pass==2) : before;
-      assert(fs.er11_sat_exports==frag && vertex==expected);
+      bool old_frag=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
+      bool frag=old_frag && !a830;
+      bool before=mask==1 && ((old_frag && !a830) || pass==2);
+      assert(fs.er11_sat_exports==frag && vertex==before);
+      fragment_keys+=fs.er11_sat_exports!=old_frag;
+      if (a830) assert(!fs.er11_sat_exports);
       ++cases;
       changed+=before!=vertex;
    }
-   assert(changed==2);
-   printf("A830 vertex guard: %u cases, %u changes\\n",cases,changed);
+   assert(changed==0 && fragment_keys==32);
+   printf("ER22 V2: %u cases, %u vertex changes, %u fragment key changes vs V1\\n",cases,changed,fragment_keys);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
