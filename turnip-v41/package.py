@@ -20,10 +20,10 @@ assert "da3f9ea9b11fc3cf1967a4893a6a78d284652d52" in meta["description"], meta
 assert b"libc.so.6\x00" not in binary
 assert b"ER15 cmd set0=" in binary and b"ER11 IR3 use=" not in binary
 assert all(marker not in binary for marker in (b"ER9 thread", b"ER9 KGSL", b"ER10 KGSL", b"ER10 FS", b"ER10 extra"))
-assert b"ER21 recorded SYSMEM=" in binary
+assert b"ER22 recorded SYSMEM=" in binary
 assert b"ER20 %s %s depth=" not in binary and b"ER16 profile tiles=" not in binary
-meta.update(packageVersion="ER21", name="Turnip V41 Elden Ring ER21 A7xx A8xx",
-            description="Mesa da3f9ea. A7xx ER17 path with SYSMEM. A830/A831 SYSMEM and three-target cutouts. Adaptive A840/A850.")
+meta.update(packageVersion="ER22", name="Turnip V41 Elden Ring ER22 A7xx A8xx",
+            description="Mesa da3f9ea. A7xx ER17 path with SYSMEM. A830/A831 SYSMEM and three-target cutouts. ER16 autotuner on A840 and A850.")
 # Keep the paths consumed by the existing CI jobs.
 target = out / ("Turnip_V41_Elden_Ring_ER16-profile.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:

@@ -134,12 +134,15 @@ MESON
     c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$BOOST_ROOT/test_er6.cc" -o "$BOOST_OUTPUT/test-er6"
     "$BOOST_OUTPUT/test-er6" | tee "$BOOST_OUTPUT/er6-test.txt"
     python3 -B "$BOOST_ROOT/er21.py" capture "$BOOST_OUTPUT"
+    python3 -B "$BOOST_ROOT/er22.py" capture "$BOOST_OUTPUT"
     python3 -B "$BOOST_ROOT/er19.py"
     python3 -B "$BOOST_ROOT/test_er19.py"
     python3 -B "$BOOST_ROOT/er20.py"
     python3 -B "$BOOST_ROOT/test_er20.py"
     python3 -B "$BOOST_ROOT/er21.py" apply "$BOOST_OUTPUT"
     python3 -B "$BOOST_ROOT/test_er21.py" "$BOOST_OUTPUT"
+    python3 -B "$BOOST_ROOT/er22.py" apply "$BOOST_OUTPUT"
+    python3 -B "$BOOST_ROOT/test_er22.py" "$BOOST_OUTPUT"
     git diff --check
     git add -A
     git diff --cached --binary > "$BOOST_OUTPUT/mesa.patch"
