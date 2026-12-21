@@ -38,13 +38,7 @@ s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
          framebuffer->height, framebuffer->layers, pass->subpasses[0].color_count,
          pass->attachment_count, rp_state->drawcall_count);''')
 s=change(s,'      if (config.is_enabled(algorithm::PROFILED) && pass->attachment_count &&',
-'''      if (gow49::direct49(pass,family49,rp_state->drawcall_count)) {
-         static thread_local unsigned direct49;
-         if ((++direct49 & 4095u)==1)
-            fprintf(stderr,"GOW49b directMRT=%u draws=%u\\n",direct49,rp_state->drawcall_count);
-         early_return_reason = "GOW49b preserved MRT5";
-         return render_mode::SYSMEM;
-      }
+'''      // Allow actual pass timestamps to override ER4/ER6 heuristics.
       if (family49) return std::nullopt;
       if (config.is_enabled(algorithm::PROFILED) && pass->attachment_count &&''')
 s=change(s,'   rp_history &history = *history_handle;',
@@ -72,17 +66,12 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
 p.write_text(s)
 
-copyfile(Path(__file__).with_name('gow49_nir.h'),root/'gow49_nir.h')
+for name in ('gow50.h','selector.h','quad50.h'):
+    copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
-s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "gow49_nir.h"')
+s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"')
 s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
-   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->gow47) {
-      const unsigned span = gow49::texture49(nir);
-      static thread_local unsigned hits49;
-      if (span && ++hits49<=16)
-         fprintf(stderr,"GOW49b groupedTex=%u\\n",span);
-   }
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.workgroup_size[0] == 64 &&
        nir->info.workgroup_size[1] == 1 && nir->info.workgroup_size[2] == 1) {
       unsigned fetch49 = 0, lod49 = 0, writes49 = 0;
@@ -100,13 +89,19 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
       const unsigned span49 = gow49::distance(fetch49,lod49,writes49);
       if (span49) {
          bool changed49 = nir_opt_group_loads(nir,nir_group_all,span49);
-         const unsigned eliminated49 = gow49::local49(nir,dev->compiler->info->threadsize_base);
-         if (eliminated49)
-            fprintf(stderr,"GOW49b sharedRemoved=%u\\n",eliminated49);
          static thread_local unsigned variants49;
          if (++variants49 <= 24)
             fprintf(stderr,"GOW49 compute fetch=%u lod=%u writes=%u span=%u moved=%d\\n",
                     fetch49,lod49,writes49,span49,int(changed49));
       }
+   }
+   const unsigned comparisons50 = gow50::prune(nir);
+   const unsigned tables50 = gow50::selectors(nir);
+   const unsigned lanes50 = gow50::quads(nir);
+   if (comparisons50 || tables50 || lanes50) {
+      static thread_local unsigned changed50;
+      if (++changed50<=64)
+         fprintf(stderr,"GOW50 NIR comparisons=%u tables=%u quad=%u\\n",
+                 comparisons50,tables50,lanes50);
    }''')
 p.write_text(s)
