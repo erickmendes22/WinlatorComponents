@@ -100,15 +100,18 @@ int main() {
       bool a830=chip_id==0x44050000 || chip_id==0x44050001;
       bool old_frag=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
       bool frag=old_frag && !a830;
-      bool before=mask==1 && ((old_frag && !a830) || pass==2);
+      bool before=mask==1 && (old_frag || pass==2);
       assert(fs.er11_sat_exports==frag && vertex==before);
       fragment_keys+=fs.er11_sat_exports!=old_frag;
-      if (a830) assert(!fs.er11_sat_exports);
+      if (a830) {
+         assert(!fs.er11_sat_exports);
+         if (er20_three && mask==1) assert(vertex);
+      }
       ++cases;
       changed+=before!=vertex;
    }
    assert(changed==0 && fragment_keys==32);
-   printf("ER22 V2: %u cases, %u vertex changes, %u fragment key changes vs V1\\n",cases,changed,fragment_keys);
+   printf("ER22 V3: %u cases, %u vertex changes, %u fragment key changes vs original ER22\\n",cases,changed,fragment_keys);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
