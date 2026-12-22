@@ -66,22 +66,55 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
 p.write_text(s)
 
+def insert53(name,old,new):
+    path=root/name
+    path.write_text(change(path.read_text(),old,new))
+insert53('tu_shader.h','   uint8_t version;', '   uint8_t version;\n   bool gow53_vertex_only;')
+anchor='   tu_hash_shaders(pipeline_blake3, builder->create_flags, stage_infos, nir,'
+insert53('tu_pipeline.cc',anchor,"""   // This bit is part of the hashed key. Never specialize a library
+   // or a pipeline which could acquire a fragment consumer at link time.
+   keys[MESA_SHADER_VERTEX].gow53_vertex_only =
+      builder->device->physical_device->info->chip == A8XX &&
+      builder->active_stages == VK_SHADER_STAGE_VERTEX_BIT &&
+      builder->create_info->stageCount == 1 && stage_infos[MESA_SHADER_VERTEX] &&
+      !builder->num_libraries &&
+      !(builder->create_flags & (VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR |
+         VK_PIPELINE_CREATE_2_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT |
+         VK_PIPELINE_CREATE_2_LINK_TIME_OPTIMIZATION_BIT_EXT));
+"""+anchor)
+anchor='   tu_link_shaders(device, nir, MESA_SHADER_STAGES);'
+insert53('tu_shader.cc',anchor,"""   if (keys[MESA_SHADER_VERTEX].gow53_vertex_only &&
+       nir[MESA_SHADER_VERTEX] && !nir[MESA_SHADER_FRAGMENT] &&
+       !nir[MESA_SHADER_VERTEX]->xfb_info &&
+       !keys[MESA_SHADER_VERTEX].multiview_mask &&
+       nir[MESA_SHADER_VERTEX]->info.outputs_written ==
+          (BITFIELD64_BIT(VARYING_SLOT_POS) | BITFIELD64_BIT(VARYING_SLOT_VAR0))) {
+      // The complete vertex-only pipeline uses Turnip's empty fragment shader.
+      // Let the normal linker drop the unused varying, preserving position.
+      auto empty = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
+         ir3_get_compiler_options(device->compiler), "gow53_empty");
+      nir_shader *pair[] = {nir[MESA_SHADER_VERTEX], empty.shader};
+      tu_link_shaders(device, pair, 2);
+      ralloc_free(empty.shader);
+   } else {
+      tu_link_shaders(device, nir, MESA_SHADER_STAGES);
+   }""")
 ir=root.parent/'ir3'
-copyfile(Path(__file__).with_name('gow52.h'),ir/'gow52.h')
+copyfile(Path(__file__).with_name('gow53.h'),ir/'gow53.h')
 def replace_ir(file,old,new):
     target=ir/file
     target.write_text(change(target.read_text(),old,new))
-replace_ir('ir3_shader.h','   bool gow47_tex;', '   bool gow47_tex;\n   uint8_t gow52;')
+replace_ir('ir3_shader.h','   bool gow47_tex;', '   bool gow47_tex;\n   uint8_t gow53;')
 replace_ir('ir3.h','int ir3_sched(struct ir3 *ir, unsigned cutout_samples);',
            'int ir3_sched(struct ir3 *ir, unsigned cutout_samples, unsigned schedule_id);')
 replace_ir('ir3_compiler_nir.c','ir3_sched(ir, so->shader_options.cutout_samples);',
-           'ir3_sched(ir, so->shader_options.cutout_samples, so->shader_options.gow52);')
+           'ir3_sched(ir, so->shader_options.cutout_samples, so->shader_options.gow53);')
 
-for name in ('gow50.h' ,'selector.h','quad50.h'):
+for name in ('gow50.h','gow51.h','selector.h','quad50.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
-s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#define GOW52_NIR\n#include "../ir3/gow52.h"\n#undef GOW52_NIR')
+s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#include "gow51.h"\n#define GOW53_NIR\n#include "../ir3/gow53.h"\n#undef GOW53_NIR')
 s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.workgroup_size[0] == 64 &&
        nir->info.workgroup_size[1] == 1 && nir->info.workgroup_size[2] == 1) {
@@ -109,8 +142,8 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    const unsigned comparisons50 = gow50::prune(nir);
    const unsigned tables50 = gow50::selectors(nir);
    const unsigned lanes50 = gow50::quads(nir);
-   const unsigned schedule52 = nir->info.stage == MESA_SHADER_FRAGMENT && key->gow47 ?
-      gow52_select(nir) : 0;
+   const unsigned schedule53 = dev->physical_device->info->chip == A8XX ?
+      gow53_select(nir) : 0;
    if (comparisons50 || tables50 || lanes50) {
       static thread_local unsigned changed50;
       if (++changed50<=64)
@@ -118,5 +151,5 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
                  comparisons50,tables50,lanes50);
    }''')
 s=change(s,'      .shadow_samples = static_cast<uint8_t>(shadow_samples),',
-         '      .shadow_samples = static_cast<uint8_t>(shadow_samples),\n      .gow52 = static_cast<uint8_t>(schedule52),')
+         '      .shadow_samples = static_cast<uint8_t>(shadow_samples),\n      .gow53 = static_cast<uint8_t>(schedule53),')
 p.write_text(s)

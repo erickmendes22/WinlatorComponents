@@ -1,0 +1,257 @@
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -12,6 +12,7 @@
+ #include "ir3.h"
+ #include "ir3_compiler.h"
+ #include "er13_hints.h"
++#include "gow53.h"
+ 
+ #if MESA_DEBUG
+ #define SCHED_DEBUG (ir3_shader_debug & IR3_DBG_SCHEDMSGS)
+@@ -77,6 +78,7 @@
+    struct ir3_compiler *compiler;
+    bool cutout;
+    bool two_samples;
++   const struct gow53_policy *policy;
+    struct ir3_block *block; /* the current block */
+    struct dag *dag;
+ 
+@@ -462,7 +464,7 @@
+        * If we can, we'd like to try to schedule another texture fetch
+        * before scheduling something that would sync.
+        */
+-      ctx->sy_delay = soft_sy_delay(instr, ctx->block->shader);
++      ctx->sy_delay = ctx->policy->latency ? ctx->policy->latency : soft_sy_delay(instr, ctx->block->shader);
+       assert(ctx->remaining_tex > 0);
+       ctx->remaining_tex--;
+       n->sy_index = ctx->sy_index++;
+@@ -727,7 +729,7 @@
+     * limit this rule to cases where there are remaining texture
+     * fetches
+     */
+-   if (ctx->sy_delay && ctx->remaining_tex) {
++   if (ctx->sy_delay && (ctx->remaining_tex || (ctx->policy->issue & 1))) {
+       if (sched_check_src_cond(instr, is_outstanding_sy, ctx))
+          return true;
+    }
+@@ -738,10 +740,10 @@
+     * and prevents unacceptably large increases in register pressure from too
+     * many outstanding texture instructions.
+     */
+-   if (ctx->sy_index - ctx->first_outstanding_sy_index >= 8 && is_sy_producer(instr))
++   if (ctx->sy_index - ctx->first_outstanding_sy_index >= ctx->policy->outstanding_sy && is_sy_producer(instr))
+       return true;
+ 
+-   if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
++   if (ctx->ss_index - ctx->first_outstanding_ss_index >= ctx->policy->outstanding_ss && is_ss_producer(instr))
+       return true;
+ 
+    if (writes_addr0(instr) && ctx->addr0)
+@@ -916,6 +918,8 @@
+          rank = INC_DISTANCE;
+ 
+       unsigned distance = nearest_use(n->instr, ctx->cutout);
++      if ((ctx->policy->issue & 2) && is_sy_producer(n->instr)) distance=0;
++      if (ctx->policy->issue & 4) distance=UINT32_MAX-n->max_delay;
+ 
+       if (!chosen || rank > chosen_rank ||
+           (rank == chosen_rank && distance < chosen_distance)) {
+@@ -999,6 +1003,27 @@
+    if (chosen)
+       return chosen->instr;
+ 
++   /* Only rank eligible DAG heads. The original split, address and
++    * def-use checks remain mandatory. Low bits select distance and
++    * liveness rules. Upper fields weight live values, delays and loads. */
++   const unsigned issue=ctx->policy->issue;
++   if(issue>=8) {
++      int64_t best=INT64_MIN;
++      foreach_sched_node(n,&ctx->dag->heads) {
++         if (!check_instr(ctx,notes,n->instr) || n->output)continue;
++         if (should_defer(ctx,n->instr))continue;
++         int live=live_effect(n->instr);
++         int64_t value= (int64_t)n->max_delay*4;
++         value -= (int64_t)live * ((issue>>3)&255);
++         value -= (int64_t)node_delay(ctx,n) * ((issue>>11)&255);
++         if (is_sy_producer(n->instr))value+=(int)((issue>>19)&255)-128;
++         if (is_ss_producer(n->instr))value+=((int)((issue>>19)&255)-128)/2;
++         if (issue&2)value-=MIN2((unsigned)nearest_use(n->instr, ctx->cutout),4096u)/2;
++         if (issue&4 && live>0)value-=2048;
++         if (!chosen || value>best){best=value;chosen=n;}
++      }
++      if(chosen)return chosen->instr;
++   }
+    chosen = choose_instr_dec(ctx, notes, true);
+    if (chosen)
+       return chosen->instr;
+@@ -1360,12 +1385,13 @@
+ }
+ 
+ int
+-ir3_sched(struct ir3 *ir, unsigned cutout_samples)
++ir3_sched(struct ir3 *ir, unsigned cutout_samples, unsigned schedule_id)
+ {
+    struct ir3_sched_ctx *ctx = rzalloc(NULL, struct ir3_sched_ctx);
+ 
+    ctx->ir = ir;
+    ctx->compiler = ir->compiler;
++   ctx->policy = gow53_policy_for(schedule_id);
+    ctx->cutout = cutout_samples >= 3;
+    ctx->two_samples = cutout_samples == ER13_SUNK_INPUTS;
+ 
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -12,6 +12,7 @@
+ #include "ir3.h"
+ #include "ir3_compiler.h"
+ #include "er13_hints.h"
++#include "gow53.h"
+ #include "ir3_context.h"
+ 
+ #if MESA_DEBUG
+@@ -233,6 +234,31 @@
+       return chosen->instr;
+    }
+ 
++   /* Reward critical paths and newly unlocked consumers, while
++    * accounting for mandatory delays and outstanding asynchronous work.
++    * Sync flags were computed for every ready node above. */
++   const struct gow53_policy *policy=gow53_policy_for(ctx->v->shader_options.gow53);
++   const unsigned input52=policy->inputs, cost52=policy->expensive, soft52=policy->penalty;
++   if(input52>=3) {
++      int best=INT_MIN;
++      foreach_sched_node(n,&ctx->dag->heads) {
++         int penalty=n->delay*(int)soft52;
++         int dep=0;
++         util_dynarray_foreach (&n->dag.edges, struct dag_edge, edge) {
++            struct ir3_postsched_node *child=(struct ir3_postsched_node*)edge->child;
++            dep+=child->dag.parent_count==1 ? 4 : 1;
++         }
++         int dist=n->max_delay;
++         int sy=has_sy_src(n->instr)?bd->sy_delay:0;
++         int ss=has_ss_src(n->instr)?bd->ss_delay:0;
++         int score=dist-penalty-(int)(input52-3)*MAX2(sy,ss)+(int)(cost52&15)*dep;
++         if(is_sy_producer(n->instr))score+=((int)(cost52>>4)-4)*16;
++         if (is_ss_producer(n->instr))score+=((int)(cost52>>4)-4)*4;
++         if (!chosen || score>best){best=score;chosen=n;}
++      }
++      if(chosen)return chosen->instr;
++   }
++
+    /* Try to schedule inputs with a higher priority, if possible, as
+     * the last bary.f unlocks varying storage to unblock more VS
+     * warps.
+@@ -244,7 +270,7 @@
+       if (ctx->v->shader_options.cutout_samples ||
+           ctx->v->shader_options.shadow_samples == ER13_SHADOW_BOOL)
+          break;
+-      if (!is_input(n->instr))
++      if (input52==1 || (input52==2 && !bd->sy_delay) || !is_input(n->instr))
+          continue;
+ 
+       /* On short shadow cutouts keep high priority only for inputs
+@@ -299,6 +325,8 @@
+            cutout == ER13_VECTOR_CHAIN || cutout == ER14_BALANCED_MASK) &&
+           (is_sy_producer(n->instr) ? !bd->sy_delay : !bd->ss_delay))
+          continue;
++      if (cost52==1 || (cost52==2 && !is_sy_producer(n->instr)) ||
++          (cost52==3 && !(is_sy_producer(n->instr)?bd->sy_delay:bd->ss_delay))) continue;
+       if (!(is_ss_producer(n->instr) || is_sy_producer(n->instr)))
+          continue;
+ 
+@@ -321,7 +349,7 @@
+    foreach_sched_node (n, &ctx->dag->heads) {
+       unsigned d = node_delay_soft(ctx, n);
+ 
+-      if (d > 3)
++      if (d > soft52)
+          continue;
+ 
+       if (!chosen || d < chosen_delay) {
+@@ -630,6 +658,8 @@
+          if (ss_delay)
+             ss_delay = 6;
+       }
++      const unsigned prio52=gow53_policy_for(ctx->v->shader_options.gow53)->critical;
++      if (prio52 && sy_delay) sy_delay=prio52;
+       delay = MAX3(delay, sy_delay, ss_delay);
+       max_delay = MAX2(child->max_delay + delay, max_delay);
+    }
+--- a/src/freedreno/ir3/ir3_nir_opt_preamble.c
++++ b/src/freedreno/ir3/ir3_nir_opt_preamble.c
+@@ -94,9 +94,13 @@
+    return true;
+ }
+ 
++#include "gow53.h"
+ static float
+ instr_cost(nir_instr *instr, const void *data)
+ {
++   const struct ir3_shader_variant *variant53 = data;
++   const struct gow53_policy *hint = gow53_policy_for(variant53->shader_options.gow53);
++   const unsigned load53 = hint->load, phi53 = hint->phi, alu53 = hint->alu;
+    /* We'll assume wave64 here for simplicity and assume normal cat1-cat3 ops
+     * take 1 (normalized) cycle.
+     *
+@@ -147,14 +151,14 @@
+ 
+       /* cat1-cat3 */
+       default:
+-         return 1 * components;
++         return alu53 * components;
+       }
+       break;
+    }
+ 
+    case nir_instr_type_tex:
+       /* cat5 */
+-      return 8;
++      return load53;
+ 
+    case nir_instr_type_intrinsic: {
+       nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
+@@ -178,7 +182,7 @@
+             return 0;
+ 
+          /* TODO: get actual numbers for ldc */
+-         return 8;
++         return load53;
+       }
+ 
+       case nir_intrinsic_load_global_offset: {
+@@ -187,7 +191,7 @@
+           */
+          if (ir3_nir_can_lower_to_ldg_k(intrin))
+             return 0;
+-         return 8;
++         return load53;
+       }
+ 
+       case nir_intrinsic_load_ssbo:
+@@ -196,7 +200,7 @@
+       case nir_intrinsic_image_load:
+       case nir_intrinsic_bindless_image_load:
+          /* cat5/isam */
+-         return 8;
++         return load53;
+ 
+       /* By default assume it's a sysval or something */
+       default:
+@@ -214,7 +218,7 @@
+        * across the board than a cost of 1. Values greater than 2 do not seem to
+        * have any change, so sticking with 2.
+        */
+-      return 2;
++      return phi53;
+ 
+    default:
+       return 0;
+@@ -264,7 +268,7 @@
+       }
+    }
+ 
+-   return mov_needed ? def->num_components : 0;
++   return mov_needed ? gow53_policy_for(v->shader_options.gow53)->copy * def->num_components : 0;
+ }
+ 
+ static bool
