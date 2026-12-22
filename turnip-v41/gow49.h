@@ -32,6 +32,14 @@ inline unsigned probability(unsigned current, uint64_t sys, uint64_t tile,
    if (tile > sys && tile - sys > sys / 8 && current < 95) return 95;
    return current;
 }
+// Retain exploration. Only reduce slow tile probes on measured MRT5 passes.
+inline unsigned mrt54(unsigned family, unsigned current, uint64_t sys, uint64_t tile,
+                      uint64_t ns, uint64_t nt) {
+   if (family == 5 && current >= 95 && current < 99 && ns >= 8 && nt >= 8 &&
+       sys && tile > sys && tile - sys > sys / 4)
+      return 99;
+   return current;
+}
 // Keep preserved five-target passes in system memory to avoid reloading
 // and writing back entire tile sets. No change to load/store semantics.
 template<class Pass>

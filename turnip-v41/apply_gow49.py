@@ -55,6 +55,8 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
          if (family49 && !locked && !immediate && sysmem_ema.count >= 8 && gmem_ema.count >= 8) {
             sysmem_prob = gow49::probability(sysmem_prob, sysmem_ema.get(), gmem_ema.get(),
                                              sysmem_ema.count, gmem_ema.count);
+            sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
+                gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
             static thread_local unsigned reports49[6]{};
             unsigned seq49 = ++reports49[family49];
             if (seq49 <= 8 || (seq49 & 2047u) == 0)
@@ -157,3 +159,20 @@ s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
 s=change(s,'      .shadow_samples = static_cast<uint8_t>(shadow_samples),',
          '      .shadow_samples = static_cast<uint8_t>(shadow_samples),\n      .gow53 = static_cast<uint8_t>(schedule53),')
 p.write_text(s)
+
+# Report the final FDL decision, including layouts demoted by hardware checks.
+insert53('tu_image.cc','      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);',
+r'''      if (pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height == 720 &&
+          (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
+          (pCreateInfo->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)) {
+         static thread_local unsigned images54;
+         if (++images54 <= 64 || (images54 & 255u) == 0) {
+            const VkImageFormatListCreateInfo *list54 =
+               vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
+            fprintf(stderr, "GOW54 UBWC image=%u fmt=%u views=%u enabled=%d usage=%x\n",
+                    images54, unsigned(pCreateInfo->format), list54 ? list54->viewFormatCount : 0,
+                    int(fdl_ubwc_enabled(layout, 0)), unsigned(pCreateInfo->usage));
+         }
+      }
+      if (TU_DEBUG(LAYOUT))
+         fdl_dump_layout(layout);''')
