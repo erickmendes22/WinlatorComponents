@@ -31,9 +31,10 @@ if profile:
     assert b"GOW50 NIR comparisons=" in binary
     assert b"GOW53 schedule=" in binary
     assert b"GOW54 UBWC" in binary
-    meta.update(packageVersion="GOW54", name="Turnip V41 GOW2018 R54 G8",
-                description="Mesa da3f9ea A8xx ER16, R53 scheduling, MRT5 tuning and UBWC layout diagnostics for the R54 APK. Preserves FP32 math, all attachments, HDR A and the R50 submission path.")
-target = out / ("Turnip_V41_GOW2018_R54.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
+    assert b"GOW55 UCHE" in binary and b"GOW55 NIR policy=" in binary
+    meta.update(packageVersion="GOW55", name="Turnip V41 GOW2018 R55 G8",
+                description="Mesa da3f9ea A8xx ER16, R55 fine derivatives and selective NIR scheduling. Device-wide KGSL UBWC counters when available. Preserves FP32 math, all attachments, HDR A and the R50 submission path.")
+target = out / ("Turnip_V41_GOW2018_R55.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)

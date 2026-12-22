@@ -176,3 +176,28 @@ r'''      if (pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height ==
       }
       if (TU_DEBUG(LAYOUT))
          fdl_dump_layout(layout);''')
+
+# Gen8 counter selection goes through KGSL. No performance registers are written.
+copyfile(Path(__file__).with_name('gow55_kgsl.h'),root/'gow55_kgsl.h')
+p=root/'tu_knl_kgsl.cc'
+s=p.read_text()
+anchor='static int\nkgsl_submitqueue_new('
+s=change(s,anchor,'#include "gow55_kgsl.h"\nstatic Gow55Traffic traffic55;\n\n'+anchor)
+anchor='   dev->fd = dev->physical_device->local_fd;'
+s=change(s,anchor,anchor+'''
+   const char *timing55=std::getenv("GOW3_GPU_PROFILE");
+   if (dev->physical_device->info->chip == A8XX && timing55 && timing55[0]=='1' &&
+       std::getenv("GOW2018_HDR_PIPELINE"))
+      traffic55.begin(dev, dev->fd);''')
+anchor='kgsl_device_finish(struct tu_device *dev)\n{'
+s=change(s,anchor,anchor+'\n   traffic55.finish(dev);')
+i=s.index('\n{',s.index('\nkgsl_queue_submit(struct tu_queue *queue,'))+2
+s=s[:i]+'\n   traffic55.sample(queue->device);'+s[i:]
+p.write_text(s)
+
+copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"')
+anchor='      gow53_select(nir) : 0;'
+insert53('tu_shader.cc',anchor,anchor+'''
+   if (dev->physical_device->info->chip == A8XX)
+      gow55_select(nir,lanes50);''')
