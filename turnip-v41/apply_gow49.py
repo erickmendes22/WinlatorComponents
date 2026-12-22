@@ -82,23 +82,27 @@ insert53('tu_pipeline.cc',anchor,"""   // This bit is part of the hashed key. Ne
          VK_PIPELINE_CREATE_2_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT |
          VK_PIPELINE_CREATE_2_LINK_TIME_OPTIMIZATION_BIT_EXT));
 """+anchor)
-anchor='   tu_link_shaders(device, nir, MESA_SHADER_STAGES);'
-insert53('tu_shader.cc',anchor,"""   if (keys[MESA_SHADER_VERTEX].gow53_vertex_only &&
-       nir[MESA_SHADER_VERTEX] && !nir[MESA_SHADER_FRAGMENT] &&
-       !nir[MESA_SHADER_VERTEX]->xfb_info &&
-       !keys[MESA_SHADER_VERTEX].multiview_mask &&
-       nir[MESA_SHADER_VERTEX]->info.outputs_written ==
+anchor='   ir3_nir_lower_io(nir);'
+insert53('tu_shader.cc',anchor,anchor+'\n'+'''   if (nir->info.stage == MESA_SHADER_VERTEX && key->gow53_vertex_only &&
+       !nir->xfb_info && !key->multiview_mask &&
+       nir->info.outputs_written ==
           (BITFIELD64_BIT(VARYING_SLOT_POS) | BITFIELD64_BIT(VARYING_SLOT_VAR0))) {
-      // The complete vertex-only pipeline uses Turnip's empty fragment shader.
-      // Let the normal linker drop the unused varying, preserving position.
-      auto empty = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT,
-         ir3_get_compiler_options(device->compiler), "gow53_empty");
-      nir_shader *pair[] = {nir[MESA_SHADER_VERTEX], empty.shader};
-      tu_link_shaders(device, pair, 2);
-      ralloc_free(empty.shader);
-   } else {
-      tu_link_shaders(device, nir, MESA_SHADER_STAGES);
-   }""")
+      // A complete VS-only pipeline has no consumer for generic output zero.
+      // Keep every position export and all memory side effects.
+      nir_foreach_block(block, nir_shader_get_entrypoint(nir)) {
+         nir_foreach_instr_safe(ins, block) {
+            if (ins->type != nir_instr_type_intrinsic) continue;
+            auto *i = nir_instr_as_intrinsic(ins);
+            if (i->intrinsic == nir_intrinsic_store_output &&
+                nir_intrinsic_io_semantics(i).location == VARYING_SLOT_VAR0 &&
+                nir_src_is_const(i->src[1]) && !nir_src_as_uint(i->src[1]))
+               nir_instr_remove(ins);
+         }
+      }
+      nir_opt_dce(nir);
+      nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+      nir_recompute_io_bases(nir,nir_var_shader_out);
+   }''')
 ir=root.parent/'ir3'
 copyfile(Path(__file__).with_name('gow53.h'),ir/'gow53.h')
 def replace_ir(file,old,new):
