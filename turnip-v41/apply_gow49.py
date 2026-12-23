@@ -224,7 +224,8 @@ p.write_text(s)
 copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
 copyfile(Path(__file__).with_name('gow61.h'),root/'gow61.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"')
+copyfile(Path(__file__).with_name('gow62.h'),root/'gow62.h')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
    unsigned exact60=0;
@@ -258,6 +259,10 @@ s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
          plan61.variants[plan61.count++]={n,portable60};
    }
    const bool ready60=portable60 && plan61.count && plan61.variants[0].mode==portable60;
+   std::array<nir_shader*,2> candidates62{};
+   if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
+      for(unsigned k=0;k<candidates62.size();++k)
+         candidates62[k]=gow62::prepare(nir,k);
 """+s[j:]
 anchor='   shader->variant =\n      ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);'
 s=change(s,anchor,anchor+"""
@@ -278,6 +283,28 @@ s=change(s,anchor,anchor+"""
       ++probes60;hits60+=selected60;
       fprintf(stderr,"GOW60 compiler mode=%u candidate=%u accepted=%u probes=%u hits=%u\\n",
               portable60,unsigned(ready60),unsigned(selected60),probes60,hits60);
+   }
+   if(profile61 && shader->variant) {
+      unsigned before62=shader->variant->info.instrs_count;
+      auto cost62=gow60::cost(shader->variant->info);
+      unsigned tried62=0, selected62=0;
+      for(unsigned k=0;k<candidates62.size();++k) {
+         if(!candidates62[k])continue;
+         ++tried62;
+         bool hit=false;
+         shader->variant=gow62::choose(shader->variant,candidates62[k],dev->compiler,&options,
+                                      ir3_key,executable_info,hit);
+         if(hit)selected62=k+1;
+      }
+      static thread_local unsigned total62, hits62, probes62;
+      ++total62;hits62+=selected62!=0;probes62+=tried62;
+      if(selected62 || total62%128==0)
+         fprintf(stderr,"GOW62 compiler total=%u hits=%u probes=%u stage=%u mode=%u instructions=%u->%u cost=%llu->%llu\\n",
+                 total62,hits62,probes62,unsigned(shader->variant->type),selected62,
+                 before62,shader->variant->info.instrs_count,
+                 (unsigned long long)cost62,(unsigned long long)gow60::cost(shader->variant->info));
+   } else {
+      for(auto *n:candidates62)if(n)ralloc_free(n);
    }""")
 p.write_text(s)
 
