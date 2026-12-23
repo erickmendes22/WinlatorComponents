@@ -72,8 +72,8 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
          }
          history.thin59.store(confident59, std::memory_order_relaxed);
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
-s=change(s,'         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;',
-'''         const auto roll59 = rand_xorshift128plus(seed);
+s=change(s,'         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_probability;',
+'''         const auto roll59 = draw;
          bool select_sysmem = (roll59 % PROBABILITY_MAX) < l_sysmem_probability;
          if (history.gow49_family.load(std::memory_order_relaxed)==5) {
             static thread_local unsigned passes59, eligible59, avoided59, tiles59;
