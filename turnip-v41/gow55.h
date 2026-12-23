@@ -335,13 +335,51 @@ static const Entry table[]={
     {"fd91edeba00f7dd31fab3e26a37e8a21e16229b41347ab4ffc288b1dc8ebd45c-4-bf8ba58cb289df3f",16},
     {"fe7dffa36f24b9a2d0a1a68bbcc46823d57c3e5350cc23f3e804acc6e568c4a6-4-f53c43a5b0b831a3",8064},
 };
-static unsigned select(nir_shader *s){
- char key[96]; signature(s,key);
+// R60: distinguish source, stage and lowered NIR mismatches without
+// weakening the exact policy or applying an untested mode.
+enum class Reject60 : unsigned { Hit, Source, Stage, Lowered };
+struct Match60 { unsigned mode; Reject60 reason; };
+static Match60 lookup60(const char *key) {
  unsigned lo=0,hi=sizeof(table)/sizeof(table[0]);
- while(lo<hi){unsigned mid=lo+(hi-lo)/2;int cmp=strcmp(key,table[mid].key);
-  if(cmp==0){apply(s,table[mid].mode);return table[mid].mode;}
-  if(cmp<0)hi=mid;else lo=mid+1;
+ while(lo<hi){
+   unsigned mid=lo+(hi-lo)/2;
+   if(strcmp(table[mid].key,key)<0)lo=mid+1;else hi=mid;
  }
- return 0;
+ if(lo<sizeof(table)/sizeof(table[0]) && strcmp(key,table[lo].key)==0)
+    return {table[lo].mode,Reject60::Hit};
+ const char *sep=strrchr(key,'-');
+ if(!sep || sep<=key+64)return {0,Reject60::Source};
+ const size_t prefix=static_cast<size_t>(sep-key)+1;
+ bool source=false;
+ for(const auto &entry:table){
+   if(strncmp(entry.key,key,64)!=0)continue;
+   source=true;
+   if(strncmp(entry.key,key,prefix)==0)return {0,Reject60::Lowered};
+ }
+ return {0,source?Reject60::Stage:Reject60::Source};
+}
+static inline unsigned select(nir_shader *s){
+ char key[96]; signature(s,key);
+ const auto match=lookup60(key);
+ if(match.mode)apply(s,match.mode);
+ return match.mode;
+}
+static unsigned select60(nir_shader *s,bool full){
+ char key[96]; signature(s,key);
+ const auto match=lookup60(key);
+ static thread_local unsigned counts[4]{};
+ static thread_local unsigned calls=0;
+ const unsigned reason=static_cast<unsigned>(match.reason);
+ ++counts[reason];++calls;
+ // All known-source or exact hits are useful for rebuilding a real policy.
+ // Source misses are sampled unless full capture was explicitly requested.
+ if(full || (reason!=1 && counts[reason]<=128) ||
+    (reason==1 && counts[reason]<=16))
+    fprintf(stderr,"GOW60_KEY key=%s reason=%u mode=%u\n",key,reason,match.mode);
+ if((calls%128)==0)
+    fprintf(stderr,"GOW60_POLICY total=%u hit=%u source=%u stage=%u lowered=%u\n",
+            calls,counts[0],counts[1],counts[2],counts[3]);
+ if(match.mode)apply(s,match.mode);
+ return match.mode;
 }
 }

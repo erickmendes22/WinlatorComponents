@@ -222,13 +222,17 @@ s=s[:i]+'\n   traffic55.sample(queue->device);'+s[i:]
 p.write_text(s)
 
 copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"')
+copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
+   unsigned exact60=0;
    if (dev->physical_device->info->chip == A8XX) {
       gow55_select(nir,lanes50);
       if (std::getenv("GOW2018_HDR_PIPELINE")) {
-         unsigned mode59=gow59::select(nir);
+         const char *full60=std::getenv("GOW60_KEYS");
+         unsigned mode59=gow59::select60(nir,full60 && full60[0]=='1');
+         exact60=mode59;
          static thread_local unsigned total59, hit59;
          ++total59;hit59+=mode59!=0;
          if (mode59 || (total59%128==0))
@@ -236,3 +240,28 @@ insert53('tu_shader.cc',anchor,anchor+'''
                     total59,hit59,unsigned(nir->info.stage),mode59);
       }
    }''')
+
+p=root/'tu_shader.cc'
+s=p.read_text()
+i=s.index('tu_shader_create(struct tu_device *dev,')
+anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compiler, nir, &options);'
+j=s.index(anchor,i)
+s=s[:j]+"""   const unsigned portable60 =
+      dev->physical_device->info->chip == A8XX &&
+      std::getenv("GOW2018_HDR_PIPELINE") && !exact60 &&
+      !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
+   nir_shader *candidate60=portable60 ? gow60::make_candidate(nir,portable60) : nullptr;
+   const bool ready60=candidate60!=nullptr;
+"""+s[j:]
+anchor='   shader->variant =\n      ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);'
+s=change(s,anchor,anchor+"""
+   bool accepted60=false;
+   shader->variant=gow60::choose(shader->variant,candidate60,dev->compiler,&options,
+                                 ir3_key,executable_info,accepted60);
+   if (portable60) {
+      static thread_local unsigned probes60, hits60;
+      ++probes60;hits60+=accepted60;
+      fprintf(stderr,"GOW60 compiler mode=%u candidate=%u accepted=%u probes=%u hits=%u\\n",
+              portable60,unsigned(ready60),unsigned(accepted60),probes60,hits60);
+   }""")
+p.write_text(s)
