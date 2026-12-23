@@ -223,7 +223,8 @@ p.write_text(s)
 
 copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"')
+copyfile(Path(__file__).with_name('gow61.h'),root/'gow61.h')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
    unsigned exact60=0;
@@ -246,22 +247,48 @@ s=p.read_text()
 i=s.index('tu_shader_create(struct tu_device *dev,')
 anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compiler, nir, &options);'
 j=s.index(anchor,i)
-s=s[:j]+"""   const unsigned portable60 =
-      dev->physical_device->info->chip == A8XX &&
-      std::getenv("GOW2018_HDR_PIPELINE") && !exact60 &&
-      !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
-   nir_shader *candidate60=portable60 ? gow60::make_candidate(nir,portable60) : nullptr;
-   const bool ready60=candidate60!=nullptr;
+s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
+      std::getenv("GOW2018_HDR_PIPELINE");
+   const unsigned portable60=profile61 && !exact60 && !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
+   gow61::Plan plan61;
+   if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH")) {
+      plan61=gow61::prepare(nir,portable60);
+   } else if(portable60 && !std::getenv("GOW60_DISABLE_PORTABLE")) {
+      if(auto *n=gow60::make_candidate(nir,portable60))
+         plan61.variants[plan61.count++]={n,portable60};
+   }
+   const bool ready60=portable60 && plan61.count && plan61.variants[0].mode==portable60;
 """+s[j:]
 anchor='   shader->variant =\n      ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);'
 s=change(s,anchor,anchor+"""
-   bool accepted60=false;
-   shader->variant=gow60::choose(shader->variant,candidate60,dev->compiler,&options,
-                                 ir3_key,executable_info,accepted60);
+   gow61::Result result61;
+   shader->variant=gow61::choose(shader->variant,plan61,dev->compiler,&options,
+                                 ir3_key,executable_info,result61);
+   if(profile61) {
+      static thread_local unsigned total61, hits61, probes61;
+      ++total61;hits61+=result61.selected!=0;probes61+=result61.tried;
+      if(result61.selected || total61%128==0)
+         fprintf(stderr,"GOW61 compiler total=%u hits=%u probes=%u stage=%u mode=%u variants=%u cost=%llu->%llu\\n",
+                 total61,hits61,probes61,unsigned(shader->variant->type),result61.selected,
+                 result61.tried,(unsigned long long)result61.before,(unsigned long long)result61.after);
+   }
    if (portable60) {
       static thread_local unsigned probes60, hits60;
-      ++probes60;hits60+=accepted60;
+      const bool selected60=ready60 && result61.selected==portable60;
+      ++probes60;hits60+=selected60;
       fprintf(stderr,"GOW60 compiler mode=%u candidate=%u accepted=%u probes=%u hits=%u\\n",
-              portable60,unsigned(ready60),unsigned(accepted60),probes60,hits60);
+              portable60,unsigned(ready60),unsigned(selected60),probes60,hits60);
    }""")
+p.write_text(s)
+
+# IR3's shared disk cache otherwise aliases backend-only schedules with the
+# original NIR. Key all custom backend choices before compiling any variant.
+p=root.parent/'ir3'/'ir3_disk_cache.cpp'
+s=p.read_text()
+anchor='   /* Note that on some gens stream-out is lowered in ir3 to stg.'
+s=change(s,anchor,'''
+   _mesa_blake3_update(&ctx, &shader->options.gow53,
+                     sizeof(shader->options.gow53));
+
+'''+anchor)
 p.write_text(s)
