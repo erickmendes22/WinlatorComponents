@@ -12,6 +12,7 @@ p=root/'tu_autotune.cc'
 s='#include "gow49.h"\n'+p.read_text()
 s=change(s,'   std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */',
 '''   std::atomic<unsigned> gow49_family{0};
+   std::atomic<bool> thin59{false};
    std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */''')
 s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);',
 '''   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
@@ -52,11 +53,15 @@ s=change(s,'   rp_history &history = *history_handle;',
    }''')
 s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);',
 '''         unsigned family49 = history.gow49_family.load(std::memory_order_relaxed);
+         bool confident59 = false;
          if (family49 && !locked && !immediate && sysmem_ema.count >= 8 && gmem_ema.count >= 8) {
             sysmem_prob = gow49::probability(sysmem_prob, sysmem_ema.get(), gmem_ema.get(),
                                              sysmem_ema.count, gmem_ema.count);
             sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
                 gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
+            confident59 = family49==5 && sysmem_prob==99 && sysmem_ema.get()>0 &&
+               gmem_ema.get()>sysmem_ema.get() &&
+               gmem_ema.get()-sysmem_ema.get()>sysmem_ema.get()/4;
             static thread_local unsigned reports49[6]{};
             unsigned seq49 = ++reports49[family49];
             if (seq49 <= 8 || (seq49 & 2047u) == 0)
@@ -65,7 +70,28 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                        (unsigned long long)ticks_to_us(sysmem_ema.get()),
                        (unsigned long long)ticks_to_us(gmem_ema.get()),sysmem_prob);
          }
+         history.thin59.store(confident59, std::memory_order_relaxed);
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
+s=change(s,'         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;',
+'''         const auto roll59 = rand_xorshift128plus(seed);
+         bool select_sysmem = (roll59 % PROBABILITY_MAX) < l_sysmem_probability;
+         if (history.gow49_family.load(std::memory_order_relaxed)==5) {
+            static thread_local unsigned passes59, eligible59, avoided59, tiles59;
+            ++passes59;
+            if (l_sysmem_probability==99 && history.thin59.load(std::memory_order_relaxed)) {
+               ++eligible59;
+               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 4) != 0) {
+                  ++avoided59;
+                  select_sysmem=true;
+               }
+            }
+            tiles59+=!select_sysmem;
+            if (passes59==2048) {
+               fprintf(stderr,"GOW59D_MRT5 passes=%u eligible=%u avoided=%u tiles=%u\\n",
+                       passes59,eligible59,avoided59,tiles59);
+               passes59=eligible59=avoided59=tiles59=0;
+            }
+         }''')
 p.write_text(s)
 
 def insert53(name,old,new):
@@ -199,5 +225,14 @@ copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
-   if (dev->physical_device->info->chip == A8XX)
-      gow55_select(nir,lanes50);''')
+   if (dev->physical_device->info->chip == A8XX) {
+      gow55_select(nir,lanes50);
+      if (std::getenv("GOW2018_HDR_PIPELINE")) {
+         unsigned mode59=gow59::select(nir);
+         static thread_local unsigned total59, hit59;
+         ++total59;hit59+=mode59!=0;
+         if (mode59 || (total59%128==0))
+            fprintf(stderr,"GOW59F compiler total=%u hit=%u stage=%u mode=%u\\n",
+                    total59,hit59,unsigned(nir->info.stage),mode59);
+      }
+   }''')
