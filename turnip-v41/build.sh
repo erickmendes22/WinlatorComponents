@@ -141,6 +141,7 @@ MESON
     python3 -B "$BOOST_ROOT/test_er20.py"
     python3 -B "$BOOST_ROOT/er21.py" apply "$BOOST_OUTPUT"
     python3 -B "$BOOST_ROOT/test_er21.py" "$BOOST_OUTPUT"
+    python3 -B "$BOOST_ROOT/test_er23_policy.py"
     python3 -B "$BOOST_ROOT/er22.py" apply "$BOOST_OUTPUT"
     python3 -B "$BOOST_ROOT/test_er22.py" "$BOOST_OUTPUT"
     git diff --check

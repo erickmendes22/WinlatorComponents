@@ -33,18 +33,21 @@ src=src[:src.index(' assert(hits==')]+''' assert(hits==((info.chip==7||er20::tar
 '''+src[src.index(' }}\nprintf("passed'):]
 pipe=(vk/'tu_pipeline.cc').read_text()
 fs=(vk/'tu_shader.cc').read_text()
-a=pipe.index('fs.er11_sat_exports = er20_three')
+a=pipe.index('fs.er11_sat_exports = false')
 b=pipe.index(';',a)+1
 a1=fs.index('if (stage == MESA_SHADER_FRAGMENT && key->er11_sat_exports')
 b1=fs.index('er11_opt_cutout(nir);',a1)
-assert fs.count('!er20::target(uint32_t(dev->physical_device->dev_id.chip_id))')==2
+assert fs.count('key->er11_sat_exports && false)')==2
 src=src.replace('unsigned checks=0;', '''
-for(unsigned chip_id: {0x44050000u,0x44050001u,0x44050100u,0x44050a31u,0x44051431u,0x44030000u})
-for(unsigned f=0;f<8;f++) {
+for(unsigned gen: {7u,8u})
+for(unsigned chip_id: {0x43051401u,0x44050000u,0x44050001u,0x44050100u,0x44050a21u,0x44050a31u,0x44051431u,0x44030000u})
+for(unsigned f=0;f<16;f++) {
    bool er20_three=f&1;
    struct {bool er11_sat_exports;} fs{};
    '''+pipe[a:b]+'''
-   Gpu::Info info{8}; Gpu gpu{&info,{chip_id}};Device device{&gpu};auto *dev=&device;
+   assert(!fs.er11_sat_exports);
+   if (f&8) fs.er11_sat_exports=true; // stale cache key
+   Gpu::Info info{gen}; Gpu gpu{&info,{chip_id}};Device device{&gpu};auto *dev=&device;
    struct N {struct {struct {bool uses_discard;} fs;}info;} n{};
    auto *nir=&n;nir->info.fs.uses_discard=f&2;
    auto *key=&fs;
@@ -52,8 +55,7 @@ for(unsigned f=0;f<8;f++) {
    int stage=!!(f&4);
    bool enabled=false;
    '''+fs[a1:b1]+'''enabled=true;
-   assert(enabled==bool(stage && er20_three && chip_id!=0x44030000 &&
-      (chip_id==0x44050a31 || chip_id==0x44051431 || (chip_id==0x44050100 && (f&2)))));
+   assert(!enabled);
 }
 unsigned checks=0;''')
 with tempfile.TemporaryDirectory() as tmp:
@@ -97,21 +99,17 @@ int main() {
       struct {bool er11_sat_exports, er11_shadow_opt;} fs={false,pass==2};
 """ + pipe[a:b] + """
       bool vertex=""" + vs + """;
-      bool a830=chip_id==0x44050000 || chip_id==0x44050001;
-      bool old_frag=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
-      bool frag=old_frag && !a830;
-      bool before=mask==1 && (old_frag || pass==2);
-      assert(fs.er11_sat_exports==frag && vertex==before);
-      fragment_keys+=fs.er11_sat_exports!=old_frag;
-      if (a830) {
-         assert(!fs.er11_sat_exports);
-         if (er20_three && mask==1) assert(vertex);
-      }
+      bool old_vertex_three=er20_three && (!er19::small8(chip_id) || er20::target(chip_id));
+      bool old_frag=er20_three && (!er19::small8(chip_id) || chip_id==0x44050100u);
+      bool before=mask==1 && (old_vertex_three || pass==2);
+      assert(!fs.er11_sat_exports && vertex==before);
+      fragment_keys+=old_frag;
+
       ++cases;
       changed+=before!=vertex;
    }
-   assert(changed==0 && fragment_keys==32);
-   printf("ER22 V3: %u cases, %u vertex changes, %u fragment key changes vs original ER22\\n",cases,changed,fragment_keys);
+   assert(changed==0 && fragment_keys==112);
+   printf("ER23: %u cases, %u vertex changes, %u fragment key changes vs ER22 V3\\n",cases,changed,fragment_keys);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:

@@ -37,8 +37,13 @@ edit(p,region(p,'      if (builder->device->physical_device->info->chip == 7 && 
                 '      if (builder->device->physical_device->info->chip == 8 &&'),'')
 # Keep the fragment transformation independent of vertex selection.
 edit(p,'fs.er11_sat_exports = er20_three && !er19::small8(chip_id);',
-     'fs.er11_sat_exports = er20_three && (!er19::small8(chip_id) || chip_id == 0x44050100u);')
-# Retain ER20's separate three-RT vertex condition on A830/A831.
+     'fs.er11_sat_exports = false;')
+# Preserve the pre-reversal vertex condition for every chip. This must
+# not depend on the now-disabled fragment export key.
+edit(p,'''(fs.er11_sat_exports || fs.er11_shadow_opt ||
+             (er20_three && er20::target(chip_id)))''',
+     '''(fs.er11_shadow_opt ||
+             (er20_three && (!er19::small8(chip_id) || er20::target(chip_id))))''')
 p='tu_shader.cc'
 # Also reject the pass at consumption on Gen7, including cached keys.
 edit(p,'if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt)',
@@ -47,9 +52,8 @@ edit(p,'if (nir->info.stage == MESA_SHADER_VERTEX && key->er11_vertex_opt)',
 edit(p,'#include "er11_sat.h"', '#include "er11_sat.h"\n#include "er20.h"')
 for stage in ['stage','nir->info.stage']:
     old='if ('+stage+' == MESA_SHADER_FRAGMENT && key->er11_sat_exports)'
-    edit(p,old,old[:-1]+''' &&
-       (nir->info.fs.uses_discard ||
-        !er20::target(uint32_t(dev->physical_device->dev_id.chip_id))))''')
+    # Block consumption too, including cached keys, on every GPU generation.
+    edit(p,old,old[:-1]+' && false)')
 
 p='tu_autotune.cc'
 # Cache overrides, not the first GPU's defaults. PREFER_SYSMEM still
