@@ -82,7 +82,7 @@ static Plan prepare(nir_shader *s,unsigned known) {
    // Backend-only alternatives keep NIR byte-for-byte unchanged. Existing IR3
    // profile knobs rank legal DAG heads and alter compiler cost heuristics.
    // Their option is included in the disk-cache key by the R61 integration.
-   for(unsigned id:{7u,17u,24u,19u,33u,38u}) {
+   for(unsigned id:{7u,17u,24u,19u,33u}) {
       if(p.count==p.variants.size())break;
       p.variants[p.count++]={nir_shader_clone(ralloc_parent(s),s),4096+id,id};
    }
