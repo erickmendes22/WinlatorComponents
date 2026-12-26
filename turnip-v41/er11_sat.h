@@ -5,7 +5,7 @@
 // The fixed function write clamps these channels anyway. NIR fsat maps
 // NaN to zero. Keep the original value for every other use of the select.
 static inline nir_scalar
-er11_sanitized_value(nir_scalar s,bool gow_bits=false)
+er11_sanitized_value(nir_scalar s)
 {
    const nir_scalar none = {};
    if (!nir_scalar_is_alu(s) || nir_scalar_alu_op(s) != nir_op_bcsel)
@@ -14,22 +14,6 @@ er11_sanitized_value(nir_scalar s,bool gow_bits=false)
    if (!nir_scalar_is_alu(p))
       return none;
    const nir_op op = nir_scalar_alu_op(p);
-   // Binary32 unordered test expressed via integer magnitude bits.
-   // Only the same UNORM exports already eligible for the R62 clamp.
-   if (gow_bits && op==nir_op_ult) {
-      auto limit=nir_scalar_chase_alu_src(p,0);
-      auto mag=nir_scalar_chase_alu_src(p,1);
-      auto x=nir_scalar_chase_alu_src(s,2);
-      auto z=nir_scalar_chase_alu_src(s,1);
-      if(x.def->bit_size!=32 || !nir_scalar_is_zero(z) ||
-         !nir_scalar_is_const(limit) || nir_scalar_as_uint(limit)!=0x7f800000 ||
-         !nir_scalar_is_alu(mag) || nir_scalar_alu_op(mag)!=nir_op_iand ||
-         mag.def->bit_size!=32)return none;
-      auto mask=nir_scalar_chase_alu_src(mag,1);
-      if(nir_scalar_is_const(mask) && nir_scalar_as_uint(mask)==0x7fffffff &&
-         nir_scalar_equal(x,nir_scalar_chase_alu_src(mag,0)))return x;
-      return none;
-   }
    if (op != nir_op_fneu && op != nir_op_feq)
       return none;
    nir_scalar x = nir_scalar_chase_alu_src(s, op == nir_op_feq ? 1 : 2);
@@ -41,57 +25,7 @@ er11_sanitized_value(nir_scalar s,bool gow_bits=false)
    return x;
 }
 
-// Known lower bounds on final normalized exports. Only analyze sources
-// for which NaN is impossible. No assumptions about texture or buffer data.
-// No propagation through subtracts, mixed signs, fp16, or unknown inputs.
-enum class gow_bound : unsigned { unknown, nonnegative, one_or_more };
-static inline gow_bound gow_export_bound(nir_scalar s, unsigned &budget)
-{
-   using B = gow_bound;
-   if (!budget || s.def->bit_size != 32)
-      return B::unknown;
-   --budget;
-   if (nir_scalar_is_const(s)) {
-      uint64_t raw = nir_scalar_as_uint(s);
-      if (raw >= 0x7f800000u)
-         return B::unknown;
-      return raw >= 0x3f800000u ? B::one_or_more : B::nonnegative;
-   }
-   if (nir_scalar_is_intrinsic(s)) {
-      // Only non-helper fragments can reach the framebuffer. Vulkan
-      // framebuffer XY positions are nonnegative. Never assume Z/W.
-      auto op = nir_scalar_intrinsic_op(s);
-      if (s.comp < 2 && (op == nir_intrinsic_load_frag_coord ||
-                         op == nir_intrinsic_load_frag_coord_xy))
-         return B::nonnegative;
-      return B::unknown;
-   }
-   if (!nir_scalar_is_alu(s))
-      return B::unknown;
-   auto op = nir_scalar_alu_op(s);
-   if (op == nir_op_u2f32)
-      return B::nonnegative;
-   if (op != nir_op_fadd && op != nir_op_fmul)
-      return B::unknown;
-   auto left = nir_scalar_chase_alu_src(s,0);
-   auto right = nir_scalar_chase_alu_src(s,1);
-   if (nir_scalar_is_const(left)) {
-      auto tmp=left; left=right; right=tmp;
-   }
-   auto r=gow_export_bound(right,budget);
-   if (r == B::unknown)
-      return B::unknown;
-   if (op == nir_op_fmul && r != B::one_or_more)
-      return B::unknown;
-   auto l=gow_export_bound(left,budget);
-   if (l == B::unknown)
-      return B::unknown;
-   if (op == nir_op_fmul)
-      return l == B::one_or_more ? l : B::unknown;
-   return l == B::one_or_more || r == B::one_or_more ? B::one_or_more : B::nonnegative;
-}
-
-template <bool Five, bool Bits>
+template <bool Five>
 static inline bool
 er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
 {
@@ -102,27 +36,15 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
       return false;
    const auto *v = d->var;
    if (v->data.location < FRAG_RESULT_DATA0 ||
-       v->data.location > (Bits ? FRAG_RESULT_DATA4 : (Five ? FRAG_RESULT_DATA3 : FRAG_RESULT_DATA2)) ||
+       v->data.location > (Five ? FRAG_RESULT_DATA3 : FRAG_RESULT_DATA2) ||
        v->data.index || v->data.location_frac || v->type != glsl_vec4_type())
       return false;
    nir_def *value = i->src[1].ssa;
    if (value->bit_size != 32 || value->num_components != 4)
       return false;
 
-   // The GOW47 pipeline key guarantees a two-component floating point
-   // target with identity mapping and no blend or logic operations.
-   // Preserve all live writes, never rewrite the source for other users.
    nir_scalar lanes[4];
    bool changed = false;
-   if (Bits && v->data.location == FRAG_RESULT_DATA4) {
-      const unsigned mask = nir_intrinsic_write_mask(i);
-      if (!(mask & 3)) return false;
-      if (mask & 12) {
-         nir_intrinsic_set_write_mask(i,mask & 3);
-         *static_cast<unsigned *>(data) += unsigned(bool(mask&4))+unsigned(bool(mask&8));
-         changed = true;
-      }
-   }
    b->cursor = nir_before_instr(&i->instr);
    const auto flags = b->fp_math_ctrl;
    b->fp_math_ctrl = nir_fp_no_fast_math;
@@ -132,22 +54,10 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
          continue;
       if (Five && v->data.location == FRAG_RESULT_DATA3 && j >= 2)
          continue;
-      nir_scalar x = er11_sanitized_value(lanes[j],Bits);
+      nir_scalar x = er11_sanitized_value(lanes[j]);
       if (!x.def)
          continue;
-      auto *raw = nir_channel(b,x.def,x.comp);
-      nir_def *sat;
-      if (Bits && v->data.location >= FRAG_RESULT_DATA3) {
-         // Convert only the exact binary32 integer NaN check. Keep infinity,
-         // signed zero and every non-NaN payload on this floating output.
-         auto test=nir_scalar_chase_alu_src(lanes[j],0);
-         if (nir_scalar_alu_op(test)!=nir_op_ult) continue;
-         sat=nir_bcsel(b,nir_fneu(b,raw,raw),nir_imm_float(b,0.0f),raw);
-      } else {
-         unsigned budget=192;
-         sat = Bits && gow_export_bound(x,budget)==gow_bound::one_or_more ?
-               nir_imm_float(b,1.0f) : nir_fsat(b,raw);
-      }
+      auto *sat = nir_fsat(b, nir_channel(b, x.def, x.comp));
       lanes[j] = nir_get_scalar(sat, 0);
       ++*static_cast<unsigned *>(data);
       changed = true;
@@ -158,7 +68,7 @@ er11_saturate_store(nir_builder *b, nir_intrinsic_instr *i, void *data)
    return changed;
 }
 
-template <bool Five = false, bool Bits = false>
+template <bool Five = false>
 static inline unsigned
 er11_saturate_exports(nir_shader *s)
 {
@@ -174,9 +84,6 @@ er11_saturate_exports(nir_shader *s)
             if (ins->type != nir_instr_type_deref)
                continue;
             auto *d = nir_instr_as_deref(ins);
-            if (Bits && nir_deref_mode_is(d,nir_var_shader_out) &&
-                d->deref_type==nir_deref_type_var && d->var->data.location>FRAG_RESULT_DATA4)
-               return 0;
             if (!nir_deref_mode_is(d, nir_var_shader_out))
                continue;
             nir_foreach_use(use, &d->def) {
@@ -190,7 +97,7 @@ er11_saturate_exports(nir_shader *s)
       }
    }
    unsigned n = 0;
-   if (nir_shader_intrinsics_pass(s, (er11_saturate_store<Five,Bits>), nir_metadata_control_flow, &n))
+   if (nir_shader_intrinsics_pass(s, er11_saturate_store<Five>, nir_metadata_control_flow, &n))
       NIR_PASS(_, s, nir_opt_dce);
    return n;
 }

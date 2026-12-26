@@ -14,13 +14,13 @@ edit('vulkan/tu_pipeline.cc','         fs.er14_five = fixed_exports &&','''     
          fs.er14_five = fixed_exports &&''')
 edit('vulkan/tu_shader.cc','      er14_five_exports(nir);',r'''      er14_five_exports(nir);
    if (stage == MESA_SHADER_FRAGMENT && key->gow47) {
-      // Clamp only normalized targets 0..2. Preserve live floating point
+      // Default template visits only 0..2. Never clamp the floating point
       // normal/motion attachments, and leave the original SSA users intact.
-      const unsigned lanes = er11_saturate_exports<false,true>(nir);
+      const unsigned lanes = er11_saturate_exports(nir);
       static thread_local unsigned count, total;
       total += lanes;
       if ((++count & 31) == 1 || (lanes && count <= 32))
-         fprintf(stderr, "GOW47 MRT5 variants=%u optimizedLanes=%u last=%u\n",
+         fprintf(stderr, "GOW47 MRT5 variants=%u normalizedLanes=%u last=%u\n",
                  count, total, lanes);
    }''')
 edit('ir3/ir3_shader.h','   uint8_t shadow_samples;', '   uint8_t shadow_samples;\n   bool gow47_tex;')

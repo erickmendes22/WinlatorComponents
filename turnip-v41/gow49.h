@@ -40,15 +40,6 @@ inline unsigned mrt54(unsigned family, unsigned current, uint64_t sys, uint64_t 
       return 99;
    return current;
 }
-// Reduce exploration only on well-separated depth histories.
-inline unsigned depth64(unsigned family,unsigned current,uint64_t sys,uint64_t tile,
-                        uint64_t ns,uint64_t nt) {
-   if(family!=1 || !sys || !tile || ns<16 || nt<16 || !current || current>=100)
-      return current;
-   if(current<=5 && sys>tile && sys-tile>tile/4)return 1;
-   if(current>=95 && tile>sys && tile-sys>sys/4)return 99;
-   return current;
-}
 // Keep preserved five-target passes in system memory to avoid reloading
 // and writing back entire tile sets. No change to load/store semantics.
 template<class Pass>

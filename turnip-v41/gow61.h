@@ -105,3 +105,4 @@ static const ir3_shader_variant *choose(const ir3_shader_variant *base,Plan &p,
    return base;
 }
 }
+

@@ -59,8 +59,6 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                                              sysmem_ema.count, gmem_ema.count);
             sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
                 gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
-            sysmem_prob=gow49::depth64(family49,sysmem_prob,sysmem_ema.get(),
-                gmem_ema.get(),sysmem_ema.count,gmem_ema.count);
             confident59 = family49==5 && sysmem_prob==99 && sysmem_ema.get()>0 &&
                gmem_ema.get()>sysmem_ema.get() &&
                gmem_ema.get()-sysmem_ema.get()>sysmem_ema.get()/4;
@@ -82,7 +80,7 @@ s=change(s,'         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_pr
             ++passes59;
             if (l_sysmem_probability==99 && history.thin59.load(std::memory_order_relaxed)) {
                ++eligible59;
-               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 16) != 0) {
+               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 4) != 0) {
                   ++avoided59;
                   select_sysmem=true;
                }
@@ -115,17 +113,16 @@ insert53('tu_pipeline.cc',anchor,"""   // This bit is part of the hashed key. Ne
 anchor='   ir3_nir_lower_io(nir);'
 insert53('tu_shader.cc',anchor,anchor+'\n'+'''   if (nir->info.stage == MESA_SHADER_VERTEX && key->gow53_vertex_only &&
        !nir->xfb_info && !key->multiview_mask &&
-       (nir->info.outputs_written & BITFIELD64_BIT(VARYING_SLOT_POS)) &&
-       (nir->info.outputs_written >> VARYING_SLOT_VAR0)) {
-      // A complete VS-only pipeline has no consumer for generic outputs.
+       nir->info.outputs_written ==
+          (BITFIELD64_BIT(VARYING_SLOT_POS) | BITFIELD64_BIT(VARYING_SLOT_VAR0))) {
+      // A complete VS-only pipeline has no consumer for generic output zero.
       // Keep every position export and all memory side effects.
       nir_foreach_block(block, nir_shader_get_entrypoint(nir)) {
          nir_foreach_instr_safe(ins, block) {
             if (ins->type != nir_instr_type_intrinsic) continue;
             auto *i = nir_instr_as_intrinsic(ins);
             if (i->intrinsic == nir_intrinsic_store_output &&
-                nir_intrinsic_io_semantics(i).location >= VARYING_SLOT_VAR0 &&
-                nir_intrinsic_io_semantics(i).location <= VARYING_SLOT_VAR31 &&
+                nir_intrinsic_io_semantics(i).location == VARYING_SLOT_VAR0 &&
                 nir_src_is_const(i->src[1]) && !nir_src_as_uint(i->src[1]))
                nir_instr_remove(ins);
          }
@@ -145,11 +142,11 @@ replace_ir('ir3.h','int ir3_sched(struct ir3 *ir, unsigned cutout_samples);',
 replace_ir('ir3_compiler_nir.c','ir3_sched(ir, so->shader_options.cutout_samples);',
            'ir3_sched(ir, so->shader_options.cutout_samples, so->shader_options.gow53);')
 
-for name in ('gow50.h','gow51.h','selector.h','quad50.h'):
+for name in ('gow65_vote.h','interval65.h','rel65.h','cross65.h','share65.h','rank65.h','discard65.h','vec65.h','quad65.h','gow50.h','gow51.h','selector.h','quad50.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
-s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "selector.h"\n#include "gow51.h"\n#define GOW53_NIR\n#include "../ir3/gow53.h"\n#undef GOW53_NIR')
+s=change(s,'#include "tu_shader.h"','#include "tu_shader.h"\n#include "quad50.h"\n#include "quad65.h"\n#include "discard65.h"\n#include "rank65.h"\n#include "share65.h"\n#include "cross65.h"\n#include "rel65.h"\n#include "interval65.h"\n#include "vec65.h"\n#include "selector.h"\n#include "gow51.h"\n#define GOW53_NIR\n#include "../ir3/gow53.h"\n#undef GOW53_NIR')
 s=change(s,'   unsigned shadow_samples = 0;', '''   unsigned shadow_samples = 0;
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.workgroup_size[0] == 64 &&
        nir->info.workgroup_size[1] == 1 && nir->info.workgroup_size[2] == 1) {
@@ -227,9 +224,8 @@ p.write_text(s)
 copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
 copyfile(Path(__file__).with_name('gow61.h'),root/'gow61.h')
-copyfile(Path(__file__).with_name('gow_lookup.h'),root/'gow_lookup.h')
 copyfile(Path(__file__).with_name('gow62.h'),root/'gow62.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"\n#include "gow_lookup.h"')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"\n#include "gow65_vote.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
    unsigned exact60=0;
@@ -263,16 +259,50 @@ s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
          plan61.variants[plan61.count++]={n,portable60};
    }
    const bool ready60=portable60 && plan61.count && plan61.variants[0].mode==portable60;
-   std::array<nir_shader*,2> lookup_candidates{};
-   if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK") &&
-      nir->info.stage==MESA_SHADER_COMPUTE && !nir->info.workgroup_size_variable &&
-      nir->info.workgroup_size[0]==64 && nir->info.workgroup_size[1]==1 &&
-      nir->info.workgroup_size[2]==1 && mux::eligible(nir)) {
-      for(unsigned k=0;k<lookup_candidates.size();++k){
-         auto *candidate=nir_shader_clone(ralloc_parent(nir),nir);
-         if(mux::run(candidate,k==0?32u:8u))lookup_candidates[k]=candidate;
-         else ralloc_free(candidate);
+   nir_shader *vote65=nullptr;
+   nir_shader *range65=nullptr;
+   nir_shader *vacant65=nullptr;
+   nir_shader *candidate65=nullptr;
+   if(profile61 && nir->info.stage==MESA_SHADER_FRAGMENT &&
+      !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK") &&
+      !nir->info.fs.uses_fbfetch_output && !nir->info.fs.color_is_dual_source &&
+      !nir->info.fs.pixel_interlock_ordered && !nir->info.fs.pixel_interlock_unordered &&
+      !nir->info.fs.sample_interlock_ordered && !nir->info.fs.sample_interlock_unordered &&
+      (nir->info.uses_wide_subgroup_intrinsics || nir->info.fs.uses_discard)) {
+      auto *n=nir_shader_clone(ralloc_parent(nir),nir);
+      bool changed65=gow65q::run(n);
+      changed65|=discard65::run(n);
+      auto *nrange=changed65?nir_shader_clone(ralloc_parent(n),n):n;
+      if(interval65::run(nrange))range65=nrange;
+      else ralloc_free(nrange);
+      if(changed65)candidate65=n;
+   }
+   if(profile61 && nir->info.stage==MESA_SHADER_VERTEX &&
+      key->gow53_vertex_only && !nir->xfb_info && !nir->info.writes_memory &&
+      !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK")) {
+      auto *n=nir_shader_clone(ralloc_parent(nir),nir);
+      if(vec65::run(n,dev->compiler))candidate65=n;
+      else ralloc_free(n);
+   }
+   if(profile61 && nir->info.stage==MESA_SHADER_COMPUTE &&
+      !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK")) {
+      auto *n=nir_shader_clone(ralloc_parent(nir),nir);
+      vote65=gow65_vote::make(nir,dev->compiler,options);
+      const bool rank65=lane65::run(n);
+      if(rank65 && n->info.shared_size)nir_opt_algebraic(n);
+      const bool private65=share65::run(n);
+      const bool peer65=!private65 && cross65::run(n,options,dev->compiler);
+      if(private65 || peer65){
+         vacant65=nir_shader_clone(ralloc_parent(n),n);
+         share65::vacant(vacant65);
       }
+      const bool changed65=rank65 || private65 || peer65;
+      auto *nrange=changed65?nir_shader_clone(ralloc_parent(n),n):n;
+      bool matched65=rel65::run(nrange);
+      matched65|=interval65::run(nrange);
+      if(matched65)range65=nrange;
+      else ralloc_free(nrange);
+      if(changed65)candidate65=n;
    }
    std::array<nir_shader*,2> candidates62{};
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
@@ -321,11 +351,10 @@ s=change(s,anchor,anchor+"""
    } else {
       for(auto *n:candidates62)if(n)ralloc_free(n);
    }
-   for(auto *n:lookup_candidates) {
-      if(!n)continue;
-      bool accepted=false;
-      shader->variant=gow62::choose(shader->variant,n,dev->compiler,&options,
-                                   ir3_key,executable_info,accepted);
+   for(auto *trial65 : {candidate65,vacant65,range65,vote65})if(trial65) {
+      bool selected=false;
+      shader->variant=gow62::choose(shader->variant,trial65,dev->compiler,&options,
+                                    ir3_key,executable_info,selected);
    }""")
 p.write_text(s)
 
@@ -340,3 +369,71 @@ s=change(s,anchor,'''
 
 '''+anchor)
 p.write_text(s)
+
+
+from pathlib import Path
+import shutil
+root=Path('src/freedreno/vulkan')
+shutil.copy(Path(__file__).with_name('gow_timing.h'),root/'gow_timing.h')
+p=root/'tu_autotune.cc'
+s=p.read_text()
+def update(a,b):
+ global s
+ assert s.count(a)==1
+ s=s.replace(a,b)
+update('   uint64_t get_rp_duration()', '   bool get_rp_duration(uint64_t &duration)')
+update('      return (gpu.ts_end - gpu.ts_start) + (gpu.ts_binning_end - gpu.ts_binning_start);','''      return gow_timing::duration(gpu.ts_start,gpu.ts_end,gpu.ts_binning_start,
+                                  gpu.ts_binning_end,duration);''')
+update('''         if (entry.sysmem) {
+            uint64_t rp_duration = entry.get_rp_duration();
+
+            sysmem_rp_average.add(rp_duration);''','''         uint64_t rp_duration;
+         if (!entry.get_rp_duration(rp_duration)) {
+            return;
+         }
+         if (entry.sysmem) {
+            sysmem_rp_average.add(rp_duration);''')
+update('gmem_rp_average.add(entry.get_rp_duration());','gmem_rp_average.add(rp_duration);')
+update('         max_duration = MAX2(max_duration, tile.ts_end - tile.ts_start);','''         if (tile.ts_start && tile.ts_end >= tile.ts_start)
+            max_duration = MAX2(max_duration, tile.ts_end - tile.ts_start);''')
+p.write_text('#include "gow_timing.h"\n'+s)
+
+from pathlib import Path
+def edit(src):
+ p=src.index('\ncopy_buffer(struct tu_cmd_buffer *cmd,')
+ i=src.index('   while (blocks) {',p)
+ j=src.index('      uint32_t src_x',i)
+ assert src[i:j]=='   while (blocks) {\n'
+ assert 'ops->setup' in src[p:i]
+ return src[:i]+'''   const bool lines65 = CHIP == A8XX && !((src_va | dst_va) & 63u);
+   while (blocks) {
+      // Stream complete cache lines as linear rows on A8xx. The original
+      // format, common block size, unaligned-store tracking, and the
+      // single-row tail remain intact. Never round either surface up.
+      if (lines65 && blocks > 0x4000u) {
+         const uint64_t bytes65 = blocks * block_size;
+         uint32_t pitch65 = 16384u;
+         if (bytes65 <= 8192ull * 4096u && !(bytes65 & 8191u) && (bytes65 & 16383u))
+            pitch65 = 8192u;
+         else if (bytes65 <= 4096ull * 4096u && !(bytes65 & 4095u) && (bytes65 & 8191u))
+            pitch65 = 4096u;
+         const uint32_t row65 = pitch65 / block_size;
+         const uint32_t rows65 = MIN2(blocks / row65, 4096u);
+         const uint64_t span65 = uint64_t(row65) * rows65;
+         // For exactly two original blits, require a single replacement.
+         if (rows65 > 1 && (span65 == blocks || blocks > 0x8000u)) {
+            ops->src_buffer(cmd, cs, format, src_va, pitch65, row65, rows65, format);
+            ops->dst_buffer(cs, format, dst_va, pitch65, format);
+            ops->coords(cmd, cs, (VkOffset2D) {0, 0}, (VkOffset2D) {0, 0},
+                        (VkExtent2D) {row65, rows65});
+            ops->run(cmd, cs);
+            src_va += span65 * block_size;
+            dst_va += span65 * block_size;
+            blocks -= span65;
+            continue;
+         }
+      }
+'''+src[j:]
+
+blit65 = root / 'tu_clear_blit.cc'
+blit65.write_text(edit(blit65.read_text()))

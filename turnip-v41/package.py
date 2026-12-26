@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import json, sys, zipfile, hashlib, struct
 from pathlib import Path
-profile = sys.argv[3:] == ['--profile']
+profile = sys.argv[3:] in (['--profile'], ['--gow65'])
 recipe, out = map(Path,sys.argv[1:3])
 candidates = list(recipe.rglob("Turnip_*A8xx-Patched.zip"))
 assert len(candidates)==1, candidates
@@ -26,16 +26,16 @@ meta["description"] = "Mesa da3f9ea V41 Patched. Elden Ring ER15 for A8xx: Comma
 if profile:
     assert b"GOW47 MRT5" in binary
     assert b"GOW47 IR3 compute" in binary
-    assert b"GOW45 profile tiles=" in binary
+    if sys.argv[3:] == ["--profile"]: assert b"GOW45 profile tiles=" in binary
     assert b"GOW49 fix1 target" in binary and b"GOW49 timing" in binary and b"GOW49 compute" in binary
     assert b"GOW50 NIR comparisons=" in binary
     assert b"GOW53 schedule=" in binary
     assert b"GOW54 UBWC" in binary
     assert b"GOW55 UCHE" in binary and b"GOW55 NIR policy=" in binary
     assert b"GOW61 compiler" in binary and b"GOW62 compiler" in binary
-    meta.update(packageVersion="GOW64", name="Turnip V41 GOW2018 R64 G8",
-                description="Mesa da3f9ea A8xx ER16, Experimental R62-based build with MRT channel pruning, vertex export elimination and guarded compute lookup trees. Preserves FP32 math, all attachments, HDR A and the R50 submission path.")
-target = out / ("Turnip_V41_GOW2018_R64.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
+    meta.update(packageVersion="GOW65", name="Turnip V41 GOW2018 R65 G8",
+                description="Mesa da3f9ea A8xx. GOW2018 R65 based on R62 with guarded compute subgroup masks, shared memory and IR3 selection. Preserves rendering resolution and precision.")
+target = out / ("Turnip_V41_GOW2018_R65.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)
@@ -48,3 +48,4 @@ with zipfile.ZipFile(target) as z:
         (install / name).write_bytes(z.read(name))
 (out / "SHA256SUMS").write_text(hashlib.sha256(target.read_bytes()).hexdigest()+"  "+target.name+"\n")
 print(target)
+
