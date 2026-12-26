@@ -59,6 +59,8 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                                              sysmem_ema.count, gmem_ema.count);
             sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
                 gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
+            sysmem_prob=gow49::depth64(family49,sysmem_prob,sysmem_ema.get(),
+                gmem_ema.get(),sysmem_ema.count,gmem_ema.count);
             confident59 = family49==5 && sysmem_prob==99 && sysmem_ema.get()>0 &&
                gmem_ema.get()>sysmem_ema.get() &&
                gmem_ema.get()-sysmem_ema.get()>sysmem_ema.get()/4;
@@ -80,7 +82,7 @@ s=change(s,'         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_pr
             ++passes59;
             if (l_sysmem_probability==99 && history.thin59.load(std::memory_order_relaxed)) {
                ++eligible59;
-               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 4) != 0) {
+               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 16) != 0) {
                   ++avoided59;
                   select_sysmem=true;
                }
@@ -113,16 +115,17 @@ insert53('tu_pipeline.cc',anchor,"""   // This bit is part of the hashed key. Ne
 anchor='   ir3_nir_lower_io(nir);'
 insert53('tu_shader.cc',anchor,anchor+'\n'+'''   if (nir->info.stage == MESA_SHADER_VERTEX && key->gow53_vertex_only &&
        !nir->xfb_info && !key->multiview_mask &&
-       nir->info.outputs_written ==
-          (BITFIELD64_BIT(VARYING_SLOT_POS) | BITFIELD64_BIT(VARYING_SLOT_VAR0))) {
-      // A complete VS-only pipeline has no consumer for generic output zero.
+       (nir->info.outputs_written & BITFIELD64_BIT(VARYING_SLOT_POS)) &&
+       (nir->info.outputs_written >> VARYING_SLOT_VAR0)) {
+      // A complete VS-only pipeline has no consumer for generic outputs.
       // Keep every position export and all memory side effects.
       nir_foreach_block(block, nir_shader_get_entrypoint(nir)) {
          nir_foreach_instr_safe(ins, block) {
             if (ins->type != nir_instr_type_intrinsic) continue;
             auto *i = nir_instr_as_intrinsic(ins);
             if (i->intrinsic == nir_intrinsic_store_output &&
-                nir_intrinsic_io_semantics(i).location == VARYING_SLOT_VAR0 &&
+                nir_intrinsic_io_semantics(i).location >= VARYING_SLOT_VAR0 &&
+                nir_intrinsic_io_semantics(i).location <= VARYING_SLOT_VAR31 &&
                 nir_src_is_const(i->src[1]) && !nir_src_as_uint(i->src[1]))
                nir_instr_remove(ins);
          }
@@ -224,8 +227,9 @@ p.write_text(s)
 copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
 copyfile(Path(__file__).with_name('gow61.h'),root/'gow61.h')
+copyfile(Path(__file__).with_name('gow_lookup.h'),root/'gow_lookup.h')
 copyfile(Path(__file__).with_name('gow62.h'),root/'gow62.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"\n#include "gow_lookup.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
    unsigned exact60=0;
@@ -259,6 +263,17 @@ s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
          plan61.variants[plan61.count++]={n,portable60};
    }
    const bool ready60=portable60 && plan61.count && plan61.variants[0].mode==portable60;
+   std::array<nir_shader*,2> lookup_candidates{};
+   if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK") &&
+      nir->info.stage==MESA_SHADER_COMPUTE && !nir->info.workgroup_size_variable &&
+      nir->info.workgroup_size[0]==64 && nir->info.workgroup_size[1]==1 &&
+      nir->info.workgroup_size[2]==1 && mux::eligible(nir)) {
+      for(unsigned k=0;k<lookup_candidates.size();++k){
+         auto *candidate=nir_shader_clone(ralloc_parent(nir),nir);
+         if(mux::run(candidate,k==0?32u:8u))lookup_candidates[k]=candidate;
+         else ralloc_free(candidate);
+      }
+   }
    std::array<nir_shader*,2> candidates62{};
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
       for(unsigned k=0;k<candidates62.size();++k)
@@ -305,6 +320,12 @@ s=change(s,anchor,anchor+"""
                  (unsigned long long)cost62,(unsigned long long)gow60::cost(shader->variant->info));
    } else {
       for(auto *n:candidates62)if(n)ralloc_free(n);
+   }
+   for(auto *n:lookup_candidates) {
+      if(!n)continue;
+      bool accepted=false;
+      shader->variant=gow62::choose(shader->variant,n,dev->compiler,&options,
+                                   ir3_key,executable_info,accepted);
    }""")
 p.write_text(s)
 
