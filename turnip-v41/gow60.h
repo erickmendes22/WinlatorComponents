@@ -50,7 +50,7 @@ static bool snapshot(nir_shader *s,std::vector<Block>& blocks) {
    }
    return n!=0;
 }
-static bool equivalent(nir_shader *s,const std::vector<Block>& before,bool& changed) {
+static bool equivalent(nir_shader *s,const std::vector<Block>& before,bool& changed, std::vector<unsigned>* order=nullptr) {
    size_t block_index=0;
    changed=false;
    nir_foreach_function_impl(impl,s) {
@@ -73,6 +73,7 @@ static bool equivalent(nir_shader *s,const std::vector<Block>& before,bool& chan
                while(next_fixed<old.size() && !old[next_fixed].fixed)++next_fixed;
                if(next_fixed>=old.size() || old[next_fixed++].instr!=i)return false;
             }
+            if(order)order->push_back(unsigned(k->second));
             changed|=old[seq++].instr!=i;
             ordered.push_back(i);
             pos.erase(k);
@@ -114,7 +115,7 @@ static uint64_t cost(const ir3_info &i) {
    // Compiler-internal cycle proxy, not measured GPU time.
    return uint64_t(i.instrs_count)+i.sstall+i.systall;
 }
-static bool nonregress(const ir3_shader_variant *a,const ir3_shader_variant *b,bool &gain) {
+static bool nonregress(const ir3_shader_variant *a,const ir3_shader_variant *b,bool &gain,unsigned extra71=0) {
    if(!a || !b)return false;
    const auto &x=a->info,&y=b->info;
    if(a->type!=b->type || a->outputs_count!=b->outputs_count ||
@@ -128,7 +129,7 @@ static bool nonregress(const ir3_shader_variant *a,const ir3_shader_variant *b,b
       b->constlen>a->constlen || y.max_waves<x.max_waves ||
       y.stp_count+y.ldp_count>x.stp_count+x.ldp_count ||
       y.subgroup_size!=x.subgroup_size || y.double_threadsize!=x.double_threadsize ||
-      y.instrs_count>x.instrs_count || cost(y)>cost(x))return false;
+      y.instrs_count>x.instrs_count+extra71 || cost(y)>cost(x))return false;
    for(unsigned j=0;j<a->outputs_count;++j){
       const auto &u=a->outputs[j], &v=b->outputs[j];
       if(u.slot!=v.slot || u.view!=v.view || u.half!=v.half ||

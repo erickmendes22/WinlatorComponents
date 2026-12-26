@@ -54,6 +54,15 @@ static const struct gow53_policy profiles53[]={
  {{1,8,8,1,0,3,0,1,4,7,1,1,7},3,4,64,256,0,2,1,8,0,0,0,0,8,2,1,1},
 };
 static inline const struct gow53_policy *gow53_policy_for(unsigned id){
+ /* Dedicated pre-RA pressure and latency budgets. Keep the other
+  * passes at their default settings. IDs are included in the IR3 key. */
+ static const struct gow53_policy budget67[]={
+   {{0},3,5,0,67634413,0,0,3,0,0,0,0,0,8,2,1,1},
+   {{0},2,6,0,53497945,0,0,3,0,0,0,0,0,8,2,1,1},
+   {{0},5,6,32,(158u<<19)|(7u<<11)|(29u<<3)|1,0,0,3,0,0,0,0,0,8,2,1,1},
+   {{0},7,5,48,(136u<<19)|(2u<<11)|(10u<<3)|6,0,0,3,0,0,0,0,0,8,2,1,1},
+ };
+ if(id>=67 && id<71)return &budget67[id-67];
  return &profiles53[id<sizeof(profiles53)/sizeof(profiles53[0])?id:0];
 }
 #ifdef GOW53_NIR
@@ -85,6 +94,11 @@ static unsigned gow53_select(nir_shader *fs) {
  unsigned key[13];
  if(!feature53(fs,key))return 0;
  for(unsigned i=1;i<sizeof(profiles53)/sizeof(profiles53[0]);++i){
+   if(i==38){
+     /* Do not run the retired texture movement and grouping pass. */
+     if(!memcmp(key,profiles53[i].key,sizeof(key)))return 67;
+     continue;
+   }
    const auto &policy=profiles53[i];
    if(memcmp(key,policy.key,sizeof(key)))continue;
    if(unsigned x=policy.pass){

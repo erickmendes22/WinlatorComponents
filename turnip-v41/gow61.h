@@ -24,7 +24,7 @@ static bool partition_equivalent(const std::vector<gow60::Block>& before,bool wr
    }
    return true;
 }
-static nir_shader *candidate(nir_shader *s,unsigned mode) {
+static nir_shader *candidate(nir_shader *s,unsigned mode,std::vector<unsigned>* order=nullptr) {
    auto *n=nir_shader_clone(ralloc_parent(s),s);
    std::vector<gow60::Block> before;
    if(!gow60::snapshot(n,before)){ralloc_free(n);return nullptr;}
@@ -40,7 +40,7 @@ static nir_shader *candidate(nir_shader *s,unsigned mode) {
       default:ralloc_free(n);return nullptr;
    }
    bool changed=false;
-   if(!gow60::equivalent(n,before,changed)||!changed||!partition_equivalent(before,s->info.writes_memory)) {
+   if(!gow60::equivalent(n,before,changed,order)||!changed||!partition_equivalent(before,s->info.writes_memory)) {
       ralloc_free(n);return nullptr;
    }
    nir_validate_shader(n,"GOW61 verified local scheduling");
@@ -74,10 +74,23 @@ static Plan prepare(nir_shader *s,unsigned known) {
    if(instructions<24 || instructions>8192 || loads<2)return p;
    // Bounded search: at most 4 NIR candidates plus 6 backend candidates even on cold cache.
    const unsigned modes[]={4,64,16,128,256,512,1024,2048};
+   // Movement-only passes on clones of the same input. Keep the original
+   // search budget and stable order even if a slot duplicates a prior schedule.
+   std::array<std::vector<unsigned>,4> schedules;
+   unsigned slots=0;
    for(unsigned m:modes) {
       if(m==known)continue;
       if(p.count==p.variants.size() || p.count>=4+(known!=0))break;
-      if(auto *n=candidate(s,m))p.variants[p.count++]={n,m};
+      if(slots == schedules.size())break;
+      auto &order=schedules[slots];
+      order.clear();
+      if(auto *n=candidate(s,m,&order)){
+         bool duplicate=false;
+         for(unsigned j=0;j<slots;++j)duplicate |= schedules[j]==order;
+         ++slots;
+         if(duplicate){ralloc_free(n);continue;}
+         p.variants[p.count++]={n,m};
+      }
    }
    // Backend-only alternatives keep NIR byte-for-byte unchanged. Existing IR3
    // profile knobs rank legal DAG heads and alter compiler cost heuristics.
@@ -105,4 +118,3 @@ static const ir3_shader_variant *choose(const ir3_shader_variant *base,Plan &p,
    return base;
 }
 }
-

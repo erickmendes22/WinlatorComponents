@@ -142,7 +142,7 @@ replace_ir('ir3.h','int ir3_sched(struct ir3 *ir, unsigned cutout_samples);',
 replace_ir('ir3_compiler_nir.c','ir3_sched(ir, so->shader_options.cutout_samples);',
            'ir3_sched(ir, so->shader_options.cutout_samples, so->shader_options.gow53);')
 
-for name in ('gow65_vote.h','interval65.h','rel65.h','cross65.h','share65.h','rank65.h','discard65.h','vec65.h','quad65.h','gow50.h','gow51.h','selector.h','quad50.h'):
+for name in ('gow66.h','gow66_table.h','gow66_range.h','imply66.h','end66.h','gow65_vote.h','interval65.h','rel65.h','cross65.h','share65.h','rank65.h','discard65.h','vec65.h','quad65.h','gow50.h','gow51.h','selector.h','quad50.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 p=root/'tu_shader.cc'
 s='#include "gow49.h"\n'+p.read_text()
@@ -225,7 +225,7 @@ copyfile(Path(__file__).with_name('gow55.h'),root/'gow55.h')
 copyfile(Path(__file__).with_name('gow60.h'),root/'gow60.h')
 copyfile(Path(__file__).with_name('gow61.h'),root/'gow61.h')
 copyfile(Path(__file__).with_name('gow62.h'),root/'gow62.h')
-insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"\n#include "gow65_vote.h"')
+insert53('tu_shader.cc','#undef GOW53_NIR','#undef GOW53_NIR\n#include "gow55.h"\n#include "gow60.h"\n#include "gow61.h"\n#include "gow62.h"\n#include "gow65_vote.h"\n#include "gow66.h"')
 anchor='      gow53_select(nir) : 0;'
 insert53('tu_shader.cc',anchor,anchor+'''
    unsigned exact60=0;
@@ -251,6 +251,20 @@ j=s.index(anchor,i)
 s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
       std::getenv("GOW2018_HDR_PIPELINE");
    const unsigned portable60=profile61 && !exact60 && !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
+   gow66::Plan plan66,second66,plan67,plan68,mask69,squarePlan69,extra70,madPlan70,plan71,fs71;
+   if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
+   {
+      plan66=gow66::prepare(nir);
+      second66=gow66::prepare(nir,true);
+      plan67=gow67::select(nir);
+      plan68=gow68::prepare(nir);
+      mask69=bits69::prepare(nir,plan66);
+      squarePlan69=square69::prepare(nir,plan66);
+      fs71=sample71::prepare(nir);
+      plan71=gow71::prepare(nir,plan66,second66,key->gow53_vertex_only);
+      madPlan70=mad70::prepare(nir,plan66,second66);
+      extra70=tune70::prepare(nir,plan66,second66);
+   }
    gow61::Plan plan61;
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH")) {
       plan61=gow61::prepare(nir,portable60);
@@ -304,6 +318,7 @@ s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
       else ralloc_free(nrange);
       if(changed65)candidate65=n;
    }
+   auto repair69=wait69::prepare(nir,candidate65);
    std::array<nir_shader*,2> candidates62{};
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
       for(unsigned k=0;k<candidates62.size();++k)
@@ -355,7 +370,28 @@ s=change(s,anchor,anchor+"""
       bool selected=false;
       shader->variant=gow62::choose(shader->variant,trial65,dev->compiler,&options,
                                     ir3_key,executable_info,selected);
-   }""")
+   }
+   shader->variant=gow66::choose(shader->variant,plan66,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=gow66::choose(shader->variant,second66,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=gow66::choose(shader->variant,extra70,dev->compiler,&options,ir3_key,executable_info);
+   shader->variant=gow67::choose(shader->variant,plan67,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=gow68::choose(shader->variant,plan68,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=bits69::choose(shader->variant,mask69,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=gow67::choose(shader->variant,squarePlan69,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=wait69::choose(shader->variant,repair69,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=mad70::choose(shader->variant,madPlan70,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=gow71::choose(shader->variant,plan71,dev->compiler,&options,
+                                 ir3_key,executable_info);
+   shader->variant=sample71::choose(shader->variant,fs71,dev->compiler,&options,
+                                    ir3_key,executable_info);""")
 p.write_text(s)
 
 # IR3's shared disk cache otherwise aliases backend-only schedules with the
@@ -437,3 +473,63 @@ def edit(src):
 
 blit65 = root / 'tu_clear_blit.cc'
 blit65.write_text(edit(blit65.read_text()))
+
+replace_ir("ir3_postsched.c",'   /* Try to schedule inputs with a higher priority',"""   /* Prefer work which releases multiple ready consumers. Account for
+    * remaining scoreboard latency separately from mandatory delay slots. */
+   unsigned schedule70=ctx->v->shader_options.gow53;
+   if(schedule70>=80 && schedule70<96){
+      unsigned m=schedule70-80;
+      int64_t best=INT64_MIN;
+      foreach_sched_node(n,&ctx->dag->heads){
+         int ready=0,blocked=0;
+         util_dynarray_foreach (&n->dag.edges, struct dag_edge, edge) {
+            struct ir3_postsched_node *child=(struct ir3_postsched_node*)edge->child;
+            if(child->dag.parent_count==1) ready++;
+            else if(child->dag.parent_count==2) blocked++;
+         }
+         int64_t score=(int64_t)n->max_delay+((m&1)?-5:9)*(ready*3+blocked);
+         score-=(int64_t)node_delay(ctx,n)*((m&2)?512:8);
+         score-=(int64_t)node_delay_soft(ctx,n)*((m&4)?96:3);
+         if(is_sy_producer(n->instr))score+=(m&8)?-64:64;
+         if(is_ss_producer(n->instr))score+=(m&8)?-8:8;
+         if(!chosen||score>best){best=score;chosen=n;}
+      }
+      if(chosen)return chosen->instr;
+   }
+   /* Try to schedule inputs with a higher priority""")
+
+replace_ir("ir3_sched.c",'   const struct gow53_policy *policy;',"""   unsigned batch71;
+   const struct gow53_policy *policy;""")
+replace_ir("ir3_sched.c",'   const unsigned issue=ctx->policy->issue;',"""   /* Keep the next independent address chain ready while a small batch
+    * of reads is outstanding. Prefer freeing values once the batch fills. */
+   if(ctx->batch71){
+      unsigned mode=ctx->batch71-1;
+      unsigned pending=ctx->sy_index-ctx->first_outstanding_sy_index;
+      bool full=pending>=2+(mode&3);
+      int64_t best=INT64_MIN;
+      foreach_sched_node(n,&ctx->dag->heads){
+         if(!check_instr(ctx,notes,n->instr)||n->output)continue;
+         bool fetch=is_sy_producer(n->instr);
+         if(fetch&&full)continue;
+         bool waits=sched_check_src_cond(n->instr,is_outstanding_sy,ctx);
+         if(should_defer(ctx,n->instr))continue;
+         int live=live_effect(n->instr);
+         int64_t score=n->max_delay;
+         score-=(int64_t)live*((mode&4)?24:8);
+         score-=(int64_t)node_delay(ctx,n)*6;
+         if(fetch)score+=pending?256:64;
+         if(waits)score-=full?0:768;
+         if(full&&live<0)score+=256;
+         util_dynarray_foreach (&n->dag.edges,struct dag_edge,e){
+            struct ir3_sched_node *child=(struct ir3_sched_node*)e->child;
+            if(child->dag.parent_count!=1)continue;
+            if(is_sy_producer(child->instr))score+=full?8:192;
+            else if(!is_meta(child->instr))score+=(mode&8)?16:1;
+         }
+         if(!chosen||score>best){best=score;chosen=n;}
+      }
+      if(chosen)return chosen->instr;
+   }
+   const unsigned issue=ctx->policy->issue;""")
+replace_ir("ir3_sched.c",'   ctx->policy = gow53_policy_for(schedule_id);',"""   ctx->batch71 = schedule_id>=112 && schedule_id<128 ? schedule_id-111 : 0;
+   ctx->policy = gow53_policy_for(schedule_id);""")
