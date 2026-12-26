@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <algorithm>
+#include <iterator>
 namespace gow66 {
 struct Policy { unsigned move, backend; };
 static constexpr Policy policies[]={
