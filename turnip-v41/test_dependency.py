@@ -67,14 +67,25 @@ int main() {
          b.srcAccessMask=b.dstAccessMask=0;
       }
       for (unsigned i=0;i<262144;i++) {
-         if (!kind) b.srcStageMask=rng() | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+         if (!kind) {
+            // Unsupported stages must leave both masks untouched for Mesa.
+            b.srcStageMask=rng() | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                   VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+            tu_cache_state rejected{unsigned(rng()&65535),i&65535}, saved=rejected;
+            assert(!fast(&dev,&rejected,&info,i&65536));
+            assert(rejected.flush_bits==saved.flush_bits &&
+                   rejected.pending_flush_bits==saved.pending_flush_bits);
+            auto allowed=b.dstStageMask | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                         VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+            b.srcStageMask=(rng() & allowed) | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+         }
          tu_cache_state x{unsigned(rng()&65535),i&65535}, y=x;
          baseline(&dev,&x,&info,i&65536,i&131072);
          assert(fast(&dev,&y,&info,i&65536));
          assert(x.flush_bits==y.flush_bits && x.pending_flush_bits==y.pending_flush_bits);
          n++;
       }
-      if (!kind) b.srcStageMask=VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+      if (!kind) b.srcStageMask=VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT|VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
       tu_cache_state t{};
       auto run=[&](bool use_fast){
          auto start=std::chrono::steady_clock::now();
