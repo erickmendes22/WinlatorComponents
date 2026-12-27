@@ -981,3 +981,95 @@ static const ir3_shader_variant* choose(const ir3_shader_variant*base,gow66::Pla
  return base;
 }
 }
+
+namespace grid72 {
+static bool independent72(nir_shader *s, const ir3_shader_key *key) {
+ if (s->info.stage != MESA_SHADER_COMPUTE ||
+     BITSET_TEST(s->info.system_values_read, SYSTEM_VALUE_NUM_WORKGROUPS)) return false;
+ bool base = false;
+ nir_foreach_block(block, nir_shader_get_entrypoint(s)) {
+  nir_foreach_instr(ins, block) {
+   if(ins->type!=nir_instr_type_intrinsic) continue;
+   auto *intr = nir_instr_as_intrinsic(ins);
+   if(intr->intrinsic==nir_intrinsic_load_num_workgroups) return false;
+   driver_param_info arg{};
+   if(ir3_get_driver_param_info(s,key,intr,&arg) && arg.offset < IR3_DP_CS(base_group_x))
+    return false;
+   base |= intr->intrinsic==nir_intrinsic_load_base_workgroup_id;
+  }
+ }
+ return base;
+}
+static nir_shader *zero72(nir_shader *s) {
+ auto *n=nir_shader_clone(ralloc_parent(s),s);
+ auto *impl=nir_shader_get_entrypoint(n);
+ nir_builder builder=nir_builder_at(nir_before_impl(impl));
+ unsigned changed=0;
+ nir_foreach_block(b,impl)nir_foreach_instr_safe(i,b){
+  if(i->type!=nir_instr_type_intrinsic)continue;
+  auto *a=nir_instr_as_intrinsic(i);
+  if(a->intrinsic!=nir_intrinsic_load_base_workgroup_id)continue;
+  builder.cursor=nir_before_instr(i);
+  nir_def_rewrite_uses(&a->def,nir_imm_zero(&builder,a->def.num_components,a->def.bit_size));
+  nir_instr_remove(i);changed++;
+ }
+ if(!changed){ralloc_free(n);return nullptr;}
+ nir_progress(true,impl,nir_metadata_control_flow);
+ nir_opt_algebraic(n);nir_opt_constant_folding(n);nir_opt_dce(n);
+ nir_shader_gather_info(n,impl);nir_validate_shader(n,"zero dispatch base");
+ return n;
+}
+static bool candidate72(const nir_shader *s){
+ static const char *const table[]={
+  "2fbe6d57ee53487cb58e116e46896bf68ed0c53906e9ca7e111c3badfc26c12c",
+  "3ab295e29baf81ea84e72f183fbc0cfb3a73c3086e5601b10e65f72836050fa2",
+  "568929fd5319e57cdeccaa5adc156f996be7b69099f7ea4a0b09f787ec271ff0",
+  "5a3000e4f6f094ec712968d38cb43b513e88961b0df409ad9a1416c9888d2d52",
+  "73a6bd75830ed62e6f06fcd24b2e9356bdb20743c95a06ab487bdd054cbe4c4d",
+  "838015ed384fcbba1bfc84c65af009641dd280546bf44feb632179a954f21046",
+  "8fbeaefe92963db9427b51addea4e93c0261e611008fe589a0eb0f2725764462",
+  "907bbc6675bea0cfce15c1fcf435d91f54f267d540226a327653a6d45cf2aa1c",
+  "966063262eaee0324249dbe13de0d780287c6187bfc4ea2e9b32a504dddac3e7",
+  "9fbec7eea70a9527a84954af016709e448335128d92bf351929283529f689955",
+  "aadfafa3314ac2938558d2740515635ab49b60a465f47511ff19fd245348109a",
+  "afac52b403048889f18d266e29dfd775755afd3ab5862965f64a0437aef4d6ec",
+  "b6ddef3af45dcd5bec11243d2d96d0e95467e2cf84d1fc46aa796a75377c4574",
+  "bd61b6bdec04db1c8ba9da12a4d2815d5c43413705b08e7a194570c284821f4e",
+  "c85b8b8657ba90d414d3340d502f78063e0b53d07904dfadae5dbee9c49f7bf8",
+ };
+ char k[65];
+ for(unsigned i=0;i<32;i++)snprintf(k+2*i,3,"%02x",s->info.source_blake3[i]);
+ auto*t=std::lower_bound(std::begin(table),std::end(table),k,[](const char*a,const char*b){return strcmp(a,b)<0;});
+ return t!=std::end(table)&&!strcmp(*t,k);
+}
+static bool accept72(const ir3_shader_variant *a,const ir3_shader_variant *b) {
+ bool gain=false;
+ if(!a||!b||a->type!=MESA_SHADER_COMPUTE||a->binning||b->binning||
+    ir3_exceeds_safe_constlen(a)||ir3_exceeds_safe_constlen(b)||
+    !gow60::nonregress(a,b,gain))return false;
+ const auto &x=a->info,&y=b->info;
+ return a->const_state->driver_params_ubo.size==7&&
+        b->const_state->driver_params_ubo.size==0&&
+        b->const_state->num_driver_params==0&&
+        y.max_reg<=x.max_reg&&y.max_half_reg<=x.max_half_reg&&
+        y.ldp_count<=x.ldp_count&&y.stp_count<=x.stp_count&&
+        y.sstall<=x.sstall&&y.systall<=x.systall&&
+        y.preamble_instrs_count<=x.preamble_instrs_count&&
+        y.instrs_per_cat[5]<=x.instrs_per_cat[5]&&y.instrs_per_cat[6]<=x.instrs_per_cat[6]&&
+        y.loops<=x.loops&&y.instrs_count-y.nops_count<=x.instrs_count-x.nops_count;
+}
+static const ir3_shader_variant *select72(const ir3_shader_variant *base, nir_shader *n,
+ ir3_compiler *c,const ir3_shader_options *opt,const ir3_shader_key *key,bool executable) {
+ if(!n)return base;
+ if(!base){ralloc_free(n);return base;}
+ auto*q=ir3_shader_from_nir(c,n,opt);
+ auto*t=ir3_shader_create_variant(q,key,executable);
+ ir3_shader_destroy(q);
+ if(accept72(base,t)){
+  ralloc_free(const_cast<ir3_shader_variant*>(base));
+  return t;
+ }
+ if(t)ralloc_free(t);
+ return base;
+}
+}

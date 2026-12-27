@@ -250,6 +250,12 @@ anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compi
 j=s.index(anchor,i)
 s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
       std::getenv("GOW2018_HDR_PIPELINE");
+   shader->gow72_static_grid = profile61 && key->gow72_policy &&
+      grid72::independent72(nir,ir3_key);
+   auto *grid_alt72 = shader->gow72_static_grid && key->gow72_policy == 2 &&
+      !executable_info && !std::getenv("GOW61_DISABLE_SEARCH") &&
+      !std::getenv("GOW62_DISABLE_WORK") && grid72::candidate72(nir)
+      ? grid72::zero72(nir) : nullptr;
    const unsigned portable60=profile61 && !exact60 && !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
    gow66::Plan plan66,second66,plan67,plan68,mask69,squarePlan69,extra70,madPlan70,plan71,fs71;
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
@@ -391,6 +397,8 @@ s=change(s,anchor,anchor+"""
    shader->variant=gow71::choose(shader->variant,plan71,dev->compiler,&options,
                                  ir3_key,executable_info);
    shader->variant=sample71::choose(shader->variant,fs71,dev->compiler,&options,
+                                    ir3_key,executable_info);
+   shader->variant=grid72::select72(shader->variant,grid_alt72,dev->compiler,&options,
                                     ir3_key,executable_info);""")
 p.write_text(s)
 
@@ -533,3 +541,115 @@ replace_ir("ir3_sched.c",'   const unsigned issue=ctx->policy->issue;',"""   /* 
    const unsigned issue=ctx->policy->issue;""")
 replace_ir("ir3_sched.c",'   ctx->policy = gow53_policy_for(schedule_id);',"""   ctx->batch71 = schedule_id>=112 && schedule_id<128 ? schedule_id-111 : 0;
    ctx->policy = gow53_policy_for(schedule_id);""")
+
+# GOW72: no mutable indirect-dispatch scratch for grid-independent CS parameters.
+insert53('tu_shader.h', '   uint8_t active_desc_sets;', '''   uint8_t active_desc_sets;
+   bool gow72_static_grid;''')
+insert53('tu_shader.cc', '   io.boolean(shader->per_layer_viewport);', '''   // Same byte as old caches. Old values 0/1 cannot opt in.
+   uint8_t flags72 = 0;
+   if constexpr (IO::is_write())
+      flags72 = (shader->per_layer_viewport ? 1u : 0u) |
+                (shader->gow72_static_grid ? 2u : 0u);
+   io.u8(flags72);
+   if constexpr (!IO::is_write()) {
+      shader->per_layer_viewport = (flags72 & 1u) != 0;
+      shader->gow72_static_grid = flags72 == 2u || flags72 == 3u;
+   }''')
+
+# The policy byte is hashed by tu_hash_stage, including dispatch-base support.
+insert53('tu_shader.h','   bool gow53_vertex_only;', '''   bool gow53_vertex_only;
+   uint8_t gow72_policy;''')
+insert53('tu_pipeline.cc','#include "tu_pipeline.h"', '#include "tu_pipeline.h"\n#include <cstdlib>')
+anchor72 = '   tu_hash_compute(pipeline_blake3, flags, stage_info, layout, &key);'
+insert53('tu_pipeline.cc',anchor72,'''   if (dev->physical_device->info->chip == A8XX && std::getenv("GOW2018_HDR_PIPELINE"))
+      key.gow72_policy = (flags & VK_PIPELINE_CREATE_DISPATCH_BASE_BIT) ? 1 : 2;
+'''+anchor72)
+p=root/'tu_cmd_buffer.cc'
+s=p.read_text()
+start=s.index('tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,')
+i=s.index('      if (!info->indirect) {',start)
+assert 'driver_params_ubo.size' in s[start:i] and 'direct_indirect_load' in s[start:i]
+assert 'build_driver_params_cs(variant, info)' in s[i:i+240]
+s=s[:i]+'''      // CP_EXEC_CS_INDIRECT still reads the real grid. The shader can
+      // only see base XYZ and subgroup size in this parameter block.
+      const bool fixed72 = CHIP == A8XX && !info->unaligned &&
+         shader->gow72_static_grid && (num_consts == 7 || num_consts == 8) &&
+         !info->offsets[0] && !info->offsets[1] && !info->offsets[2];
+      if (!info->indirect || fixed72) {''' + s[i+len('      if (!info->indirect) {'):]
+j=s.index('         auto &last = cmd->state.er11_last;',i)
+assert 'build_driver_params_cs(variant, info)' in s[i:j]
+s=s[:j]+'''         if (fixed72) {
+            // Share the immutable 2-vec4 allocation between 7- and 8-word
+            // shaders. Only the unobservable grid words are canonicalized.
+            driver_params.num_work_groups_x = 0;
+            driver_params.num_work_groups_y = 0;
+            driver_params.num_work_groups_z = 0;
+            num_consts = 8;
+         }
+'''+s[j:]
+p.write_text(s)
+
+insert53('tu_clear_blit.cc','#include "tu_clear_blit.h"', '#include "tu_clear_blit.h"\n#include <cstdlib>')
+insert53('tu_clear_blit.cc','template <chip CHIP>\nVKAPI_ATTR void VKAPI_CALL\ntu_CmdCopyBuffer2(','''// Joining is confined to a single VkCopyBufferInfo2. Keep the common
+// format, copy order, exact ranges, and all unaligned-store handling.
+template<class Region>
+static inline unsigned
+gow72_run(const Region *regions, unsigned remaining, uint64_t src, uint64_t dst,
+          uint64_t *size)
+{
+   const Region &first = regions[0];
+   if (remaining < 2 || first.pNext || ((src | dst | *size) & 63u) ||
+       !*size || *size >= 16777216u)
+      return 1;
+   unsigned count = 1;
+   while (count < remaining) {
+      const Region &next = regions[count];
+      if (next.pNext || !next.size || (next.size & 63u) ||
+          next.size > 16777216u - *size ||
+          next.srcOffset < first.srcOffset || next.dstOffset < first.dstOffset ||
+          next.srcOffset - first.srcOffset != *size ||
+          next.dstOffset - first.dstOffset != *size)
+         break;
+      *size += next.size;
+      count++;
+   }
+   return count;
+}
+template <chip CHIP>
+VKAPI_ATTR void VKAPI_CALL
+tu_CmdCopyBuffer2(''')
+insert53('tu_clear_blit.cc','''      total_size += region->size;
+      copy_buffer<CHIP>(cmd,
+                        vk_buffer_address(&dst_buffer->vk, region->dstOffset),
+                        vk_buffer_address(&src_buffer->vk, region->srcOffset),
+                        region->size, block_size, &unaligned_store);''','''      uint64_t span72 = region->size;
+      const uint64_t src72 = vk_buffer_address(&src_buffer->vk, region->srcOffset);
+      const uint64_t dst72 = vk_buffer_address(&dst_buffer->vk, region->dstOffset);
+      if (merge72) {
+         i += gow72_run(region, pCopyBufferInfo->regionCount-i, src72, dst72, &span72) - 1;
+      }
+      total_size += span72;
+      copy_buffer<CHIP>(cmd, dst72, src72, span72, block_size, &unaligned_store);''')
+
+p = root/'tu_clear_blit.cc'
+s = p.read_text()
+i = s.index('tu_CmdCopyBuffer2(VkCommandBuffer')
+j = s.index('   uint32_t total_size = 0;',i)
+s = s[:j]+'''   const bool merge72 = CHIP == A8XX && pCopyBufferInfo->regionCount > 1 &&
+      !cmd->device->dbg_renderpass_stomp_cs && !pCopyBufferInfo->pNext &&
+      std::getenv("GOW2018_HDR_PIPELINE");
+'''+s[j:]
+p.write_text(s)
+
+# Mixed stage masks must not take the BR/BV shortcut just because
+# one bit matched. In particular, preserve indirect command ordering.
+p=root/'tu_cmd_buffer.cc'
+s=p.read_text()
+old="""       (b.srcStageMask & (war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                          VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                          VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {"""
+new="""       b.srcStageMask && !(b.srcStageMask &
+          ~(war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT))) {"""
+p.write_text(change(s,old,new))

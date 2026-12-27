@@ -13,7 +13,7 @@ test "$(git -C "$RECIPE" rev-parse HEAD)" = bd4d551b3bc41a97efe6f54c8314678f3ed3
 MODE="${2:-release}"
 case "$MODE" in
     --host-tests) ;;
-    --gow71) export ER16_DIAGNOSTIC=0 ;;
+    --gow72) export ER16_DIAGNOSTIC=0 ;;
     --profile) export ER16_DIAGNOSTIC=1 ;;
     release) python3 "$ROOT/estimate.py" --release ;;
     *) exit 2 ;;
