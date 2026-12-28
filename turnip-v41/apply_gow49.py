@@ -250,14 +250,8 @@ anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compi
 j=s.index(anchor,i)
 s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
       std::getenv("GOW2018_HDR_PIPELINE");
-   shader->gow72_static_grid = profile61 && key->gow72_policy &&
-      grid72::independent72(nir,ir3_key);
-   auto *grid_alt72 = shader->gow72_static_grid && key->gow72_policy == 2 &&
-      !executable_info && !std::getenv("GOW61_DISABLE_SEARCH") &&
-      !std::getenv("GOW62_DISABLE_WORK") && grid72::candidate72(nir)
-      ? grid72::zero72(nir) : nullptr;
    const unsigned portable60=profile61 && !exact60 && !std::getenv("GOW60_DISABLE_PORTABLE") ? gow60::portable_mode(nir) : 0;
-   gow66::Plan plan66,second66,plan67,plan68,mask69,squarePlan69,extra70,madPlan70,plan71,fs71;
+   gow66::Plan plan66,second66,plan67,plan68,mask69,squarePlan69,extra70,madPlan70,plan71,fs71,plan73,plan75,plan76,plan77;
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"))
    {
       plan66=gow66::prepare(nir);
@@ -270,10 +264,18 @@ s=s[:j]+"""   const bool profile61=dev->physical_device->info->chip == A8XX &&
       plan71=gow71::prepare(nir,plan66,second66,key->gow53_vertex_only);
       madPlan70=mad70::prepare(nir,plan66,second66);
       extra70=tune70::prepare(nir,plan66,second66);
+      plan73=gow73::prepare(nir);
+      if(!executable_info)plan75=route75::plan(nir);
+      if(!executable_info)plan76=work76::plan(nir,plan71,plan66,key->gow53_vertex_only);
+      if(!executable_info)plan77=pipe77::plan(nir,plan76.n?plan76:plan75.n?plan75:plan71.n?plan71:plan66.n?plan66:plan73);
    }
    gow61::Plan plan61;
    if(profile61 && !std::getenv("GOW61_DISABLE_SEARCH")) {
       plan61=gow61::prepare(nir,portable60);
+      if(plan73.n && !executable_info)trim74::limit(nir,options.gow53,plan61);
+      if(plan75.n)route75::limit(nir,options.gow53,plan61);
+      if(plan76.n)work76::limit(nir,options.gow53,plan61);
+      if(plan77.n)pipe77::limit(nir,options.gow53,plan61);
    } else if(portable60 && !std::getenv("GOW60_DISABLE_PORTABLE")) {
       if(auto *n=gow60::make_candidate(nir,portable60))
          plan61.variants[plan61.count++]={n,portable60};
@@ -398,8 +400,10 @@ s=change(s,anchor,anchor+"""
                                  ir3_key,executable_info);
    shader->variant=sample71::choose(shader->variant,fs71,dev->compiler,&options,
                                     ir3_key,executable_info);
-   shader->variant=grid72::select72(shader->variant,grid_alt72,dev->compiler,&options,
-                                    ir3_key,executable_info);""")
+   shader->variant=gow73::choose(shader->variant,plan73,dev->compiler,&options,ir3_key,executable_info);
+   shader->variant=route75::choose(shader->variant,plan75,dev->compiler,&options,ir3_key,executable_info);
+   shader->variant=work76::choose(shader->variant,plan76,dev->compiler,&options,ir3_key,executable_info);
+   shader->variant=pipe77::choose(shader->variant,plan77,dev->compiler,&options,ir3_key,executable_info);""")
 p.write_text(s)
 
 # IR3's shared disk cache otherwise aliases backend-only schedules with the
@@ -485,6 +489,7 @@ blit65.write_text(edit(blit65.read_text()))
 replace_ir("ir3_postsched.c",'   /* Try to schedule inputs with a higher priority',"""   /* Prefer work which releases multiple ready consumers. Account for
     * remaining scoreboard latency separately from mandatory delay slots. */
    unsigned schedule70=ctx->v->shader_options.gow53;
+   if(schedule70>=128 && schedule70<192) schedule70=80+2*((schedule70-128)>>4);
    if(schedule70>=80 && schedule70<96){
       unsigned m=schedule70-80;
       int64_t best=INT64_MIN;
@@ -539,117 +544,432 @@ replace_ir("ir3_sched.c",'   const unsigned issue=ctx->policy->issue;',"""   /* 
       if(chosen)return chosen->instr;
    }
    const unsigned issue=ctx->policy->issue;""")
-replace_ir("ir3_sched.c",'   ctx->policy = gow53_policy_for(schedule_id);',"""   ctx->batch71 = schedule_id>=112 && schedule_id<128 ? schedule_id-111 : 0;
+replace_ir("ir3_sched.c",'   ctx->policy = gow53_policy_for(schedule_id);',"""   ctx->batch71 = schedule_id>=128 && schedule_id<192 ? ((schedule_id-128)&15)+1 : schedule_id>=112 && schedule_id<128 ? schedule_id-111 : 0;
    ctx->policy = gow53_policy_for(schedule_id);""")
 
-# GOW72: no mutable indirect-dispatch scratch for grid-independent CS parameters.
-insert53('tu_shader.h', '   uint8_t active_desc_sets;', '''   uint8_t active_desc_sets;
-   bool gow72_static_grid;''')
-insert53('tu_shader.cc', '   io.boolean(shader->per_layer_viewport);', '''   // Same byte as old caches. Old values 0/1 cannot opt in.
-   uint8_t flags72 = 0;
+# GOW74. Pipeline policy participates in tu_hash_stage; zero is the fallback.
+insert53('tu_shader.h','   bool gow53_vertex_only;','''   bool gow53_vertex_only;
+   uint8_t params74;''')
+insert53('tu_shader.h','   uint8_t active_desc_sets;','''   uint8_t active_desc_sets;
+   bool fixed74;''')
+insert53('tu_pipeline.cc','#include "tu_pipeline.h"','#include "tu_pipeline.h"\n#include <cstdlib>')
+anchor74='   tu_hash_compute(pipeline_blake3, flags, stage_info, layout, &key);'
+insert53('tu_pipeline.cc',anchor74,'''   if (dev->physical_device->info->chip == A8XX &&
+       std::getenv("GOW2018_HDR_PIPELINE") && !std::getenv("GOW74_DISABLE")) {
+      key.params74 = (flags & VK_PIPELINE_CREATE_DISPATCH_BASE_BIT) ? 1 : 2;
+   }
+'''+anchor74)
+insert53('tu_shader.cc','   io.boolean(shader->per_layer_viewport);','''   // Preserve original one-byte cache layout. Old values cannot enable this.
+   uint8_t state74 = 0;
    if constexpr (IO::is_write())
-      flags72 = (shader->per_layer_viewport ? 1u : 0u) |
-                (shader->gow72_static_grid ? 2u : 0u);
-   io.u8(flags72);
+      state74 = (shader->per_layer_viewport ? 1u : 0u) | (shader->fixed74 ? 4u : 0u);
+   io.u8(state74);
    if constexpr (!IO::is_write()) {
-      shader->per_layer_viewport = (flags72 & 1u) != 0;
-      shader->gow72_static_grid = flags72 == 2u || flags72 == 3u;
+      shader->per_layer_viewport = state74 & 1u;
+      shader->fixed74 = state74 == 4 || state74 == 5;
    }''')
-
-# The policy byte is hashed by tu_hash_stage, including dispatch-base support.
-insert53('tu_shader.h','   bool gow53_vertex_only;', '''   bool gow53_vertex_only;
-   uint8_t gow72_policy;''')
-insert53('tu_pipeline.cc','#include "tu_pipeline.h"', '#include "tu_pipeline.h"\n#include <cstdlib>')
-anchor72 = '   tu_hash_compute(pipeline_blake3, flags, stage_info, layout, &key);'
-insert53('tu_pipeline.cc',anchor72,'''   if (dev->physical_device->info->chip == A8XX && std::getenv("GOW2018_HDR_PIPELINE"))
-      key.gow72_policy = (flags & VK_PIPELINE_CREATE_DISPATCH_BASE_BIT) ? 1 : 2;
-'''+anchor72)
+anchor74='   const unsigned portable60='
+insert53('tu_shader.cc',anchor74,'''   shader->fixed74 = profile61 && key->params74 && grid74::independent(nir,ir3_key);
+   if (shader->fixed74 && key->params74 == 2 && !executable_info)
+      grid74::fold_selected(nir);
+'''+anchor74)
 p=root/'tu_cmd_buffer.cc'
 s=p.read_text()
 start=s.index('tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,')
 i=s.index('      if (!info->indirect) {',start)
 assert 'driver_params_ubo.size' in s[start:i] and 'direct_indirect_load' in s[start:i]
-assert 'build_driver_params_cs(variant, info)' in s[i:i+240]
-s=s[:i]+'''      // CP_EXEC_CS_INDIRECT still reads the real grid. The shader can
-      // only see base XYZ and subgroup size in this parameter block.
-      const bool fixed72 = CHIP == A8XX && !info->unaligned &&
-         shader->gow72_static_grid && (num_consts == 7 || num_consts == 8) &&
-         !info->offsets[0] && !info->offsets[1] && !info->offsets[2];
-      if (!info->indirect || fixed72) {''' + s[i+len('      if (!info->indirect) {'):]
 j=s.index('         auto &last = cmd->state.er11_last;',i)
 assert 'build_driver_params_cs(variant, info)' in s[i:j]
-s=s[:j]+'''         if (fixed72) {
-            // Share the immutable 2-vec4 allocation between 7- and 8-word
-            // shaders. Only the unobservable grid words are canonicalized.
+s=s[:i]+'''      // The original grid is still consumed by CP_EXEC_CS_INDIRECT.
+      // Only the unobserved prefix in the constant block is canonicalized.
+      const bool fixed74 = CHIP == A8XX && shader->fixed74 &&
+         !info->unaligned && (num_consts == 7 || num_consts == 8) &&
+         !(info->offsets[0] | info->offsets[1] | info->offsets[2]);
+      if (!info->indirect || fixed74) {'''+s[i+len('      if (!info->indirect) {'):j]+'''         if (fixed74) {
             driver_params.num_work_groups_x = 0;
             driver_params.num_work_groups_y = 0;
             driver_params.num_work_groups_z = 0;
-            num_consts = 8;
+            num_consts = 8; // same two vec4 slots, initialized subgroup size
          }
 '''+s[j:]
 p.write_text(s)
 
-insert53('tu_clear_blit.cc','#include "tu_clear_blit.h"', '#include "tu_clear_blit.h"\n#include <cstdlib>')
-insert53('tu_clear_blit.cc','template <chip CHIP>\nVKAPI_ATTR void VKAPI_CALL\ntu_CmdCopyBuffer2(','''// Joining is confined to a single VkCopyBufferInfo2. Keep the common
-// format, copy order, exact ranges, and all unaligned-store handling.
-template<class Region>
-static inline unsigned
-gow72_run(const Region *regions, unsigned remaining, uint64_t src, uint64_t dst,
-          uint64_t *size)
-{
-   const Region &first = regions[0];
-   if (remaining < 2 || first.pNext || ((src | dst | *size) & 63u) ||
-       !*size || *size >= 16777216u)
-      return 1;
-   unsigned count = 1;
-   while (count < remaining) {
-      const Region &next = regions[count];
-      if (next.pNext || !next.size || (next.size & 63u) ||
-          next.size > 16777216u - *size ||
-          next.srcOffset < first.srcOffset || next.dstOffset < first.dstOffset ||
-          next.srcOffset - first.srcOffset != *size ||
-          next.dstOffset - first.dstOffset != *size)
-         break;
-      *size += next.size;
-      count++;
-   }
-   return count;
-}
-template <chip CHIP>
-VKAPI_ATTR void VKAPI_CALL
-tu_CmdCopyBuffer2(''')
-insert53('tu_clear_blit.cc','''      total_size += region->size;
-      copy_buffer<CHIP>(cmd,
-                        vk_buffer_address(&dst_buffer->vk, region->dstOffset),
-                        vk_buffer_address(&src_buffer->vk, region->srcOffset),
-                        region->size, block_size, &unaligned_store);''','''      uint64_t span72 = region->size;
-      const uint64_t src72 = vk_buffer_address(&src_buffer->vk, region->srcOffset);
-      const uint64_t dst72 = vk_buffer_address(&dst_buffer->vk, region->dstOffset);
-      if (merge72) {
-         i += gow72_run(region, pCopyBufferInfo->regionCount-i, src72, dst72, &span72) - 1;
+# Adapted from ideas in DeathKhan/mesa-turnip-a830 fix20 and fix23.
+replace_ir("ir3_sched.c","   unsigned batch71;", """   unsigned latency75;
+   unsigned batch71;""")
+replace_ir("ir3_sched.c","   ctx->policy = gow53_policy_for(schedule_id);", """   ctx->latency75 = (schedule_id >= 192 && schedule_id < 208) ? schedule_id-192 : 0;
+   ctx->policy = gow53_policy_for(schedule_id);""")
+replace_ir("ir3_sched.c","      enum choose_instr_dec_rank rank;\n      if (live < 0) {", """      enum choose_instr_dec_rank rank;
+      if (ctx->latency75 & 2) {
+         rank = d ? (live < 0 ? DEC_NEUTRAL_READY : DEC_NEUTRAL)
+                  : (live < 0 ? DEC_FREED_READY : DEC_FREED);
+      } else if (live < 0) {""")
+replace_ir("ir3_sched.c","   chosen = choose_instr_dec(ctx, notes, true);","""   if ((ctx->latency75 & 12) && !ctx->block->in_early_preamble &&
+       ctx->sy_index-ctx->first_outstanding_sy_index < 2*(int)(ctx->latency75 >> 2)) {
+      struct ir3_sched_node *load75 = NULL;
+      foreach_sched_node(n, &ctx->dag->heads) {
+         if (!is_sy_producer(n->instr) || n->output ||
+             writes_addr0(n->instr) || writes_addr1(n->instr) ||
+             should_defer(ctx,n->instr) || !check_instr(ctx,notes,n->instr) ||
+             node_delay(ctx,n)) continue;
+         if (!load75 || n->max_delay > load75->max_delay) load75=n;
       }
-      total_size += span72;
-      copy_buffer<CHIP>(cmd, dst72, src72, span72, block_size, &unaligned_store);''')
+      if (load75) return load75->instr;
+   }
+   chosen = choose_instr_dec(ctx, notes, true);""")
+for unit75 in ('ss','sy'):
+    line75='      bd->'+unit75+'_delay--;'
+    replace_ir("ir3_postsched.c",line75, """      const unsigned id75 = ctx->v->shader_options.gow53;
+      unsigned step75 = 1;
+      if (id75 >= 192 && id75 < 208 && (id75 & 1)) step75 += n->delay;
+      bd->%s_delay -= MIN2(bd->%s_delay,step75);"""%(unit75,unit75))
+replace_ir("ir3_postsched.c","      if (d > soft52)","""      unsigned id75 = ctx->v->shader_options.gow53;
+      if (d > soft52 && !(id75 >= 192 && id75 < 208 && (id75 & 1)))""")
 
-p = root/'tu_clear_blit.cc'
-s = p.read_text()
-i = s.index('tu_CmdCopyBuffer2(VkCommandBuffer')
-j = s.index('   uint32_t total_size = 0;',i)
-s = s[:j]+'''   const bool merge72 = CHIP == A8XX && pCopyBufferInfo->regionCount > 1 &&
-      !cmd->device->dbg_renderpass_stomp_cs && !pCopyBufferInfo->pNext &&
-      std::getenv("GOW2018_HDR_PIPELINE");
-'''+s[j:]
+# Lab78. Keep the mode private to this IR and include it in the disk key.
+replace_ir('ir3_shader.h','   uint8_t gow53;', '   uint8_t gow53;\n   uint32_t gow78;\n   uint32_t gow79;')
+replace_ir('ir3.h','struct ir3 {\n   struct ir3_compiler *compiler;', 'struct ir3 {\n   struct ir3_compiler *compiler;\n   uint32_t gow78;')
+replace_ir('ir3.c','   shader->type = v->type;', '   shader->type = v->type;\n   shader->gow78 = v->binning_pass ? 0 : v->shader_options.gow78;')
+replace_ir('ir3_disk_cache.cpp','                     sizeof(shader->options.gow53));',
+           """                     sizeof(shader->options.gow53));
+   _mesa_blake3_update(&ctx, &shader->options.gow78, sizeof(shader->options.gow78));
+   _mesa_blake3_update(&ctx, &shader->options.gow79, sizeof(shader->options.gow79));""")
+for name in ('gow78.h','end78.h'):
+    copyfile(Path(__file__).with_name(name),root/name)
+for name in ('gow60.h','gow62.h','gow66.h'):
+    header=root/name
+    a=header.read_text()
+    assert 'ir3_shader_create_variant(' in a
+    header.write_text(a.replace('ir3_shader_create_variant(','gow78::capture('))
+p=root/'tu_shader.cc'
+s=change(p.read_text(),'#include "gow60.h"','#include "gow78.h"\n#include "gow60.h"')
+s=change(s,'#include "gow66.h"','#include "gow66.h"\n#include "end78.h"')
+anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compiler, nir, &options);'
+s=change(s,anchor, """   gow78::Scope scope78(nir,profile61 && !executable_info &&
+      !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"));
+"""+anchor)
+s=change(s,'ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);',
+           'gow78::capture(ir3_shader, ir3_key, executable_info);')
+anchor='   shader->variant=pipe77::choose(shader->variant,plan77,dev->compiler,&options,ir3_key,executable_info);'
+s=change(s,anchor,anchor+"""
+   shader->variant=gow78::finish(scope78,shader->variant,dev->compiler,ir3_key);""")
 p.write_text(s)
+copyfile(Path(__file__).with_name('late79.h'),ir/'late79.h')
+anchor79='void\nir3_nir_lower_variant(struct ir3_shader_variant *so,'
+replace_ir('ir3_nir.c',anchor79,'#include "late79.h"\n\n'+anchor79)
+anchor79='   nir_sweep(s);\n}\n\nbool\nir3_get_driver_param_info('
+replace_ir('ir3_nir.c',anchor79,'   nir_sweep(s);\n   if (!so->binning_pass && so->shader_options.gow79)\n      gow79_late(s, so->shader_options.gow79);\n}\n\nbool\nir3_get_driver_param_info(')
+# Local scheduling edits
+replace_ir("ir3_sched.c",r"""   bool two_samples;
+   unsigned latency75;
+   unsigned batch71;
+   const struct gow53_policy *policy;
+   struct ir3_block *block; /* the current block */
+   struct dag *dag;
+""",r"""   bool two_samples;
+   unsigned latency75;
+   unsigned batch71;
+   bool main78;
+   int load78;
+   const struct gow53_policy *policy;
+   struct ir3_block *block; /* the current block */
+   struct dag *dag;
+""")
+replace_ir("ir3_sched.c",r"""   struct ir3_instruction *instr;
 
-# Mixed stage masks must not take the BR/BV shortcut just because
-# one bit matched. In particular, preserve indirect command ordering.
-p=root/'tu_cmd_buffer.cc'
-s=p.read_text()
-old="""       (b.srcStageMask & (war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
-                          VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-                          VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
-                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {"""
-new="""       b.srcStageMask && !(b.srcStageMask &
-          ~(war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
-                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT))) {"""
-p.write_text(change(s,old,new))
+   unsigned delay;
+   unsigned max_delay;
+
+   unsigned sy_index;
+   unsigned ss_index;
+""",r"""   struct ir3_instruction *instr;
+
+   unsigned delay;
+   unsigned max_delay, next_fetch79;
+
+   unsigned sy_index;
+   unsigned ss_index;
+""")
+replace_ir("ir3_sched.c",r"""   return new_addr;
+}
+
+static void
+schedule(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+{
+   assert(ctx->block == instr->block);
+
+   /* remove from depth list:
+    */
+   list_delinit(&instr->node);
+""",r"""   return new_addr;
+}
+
+static int live_effect(struct ir3_instruction *instr);
+static void
+schedule(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+{
+   assert(ctx->block == instr->block);
+
+   if(ctx->main78 && ((ctx->ir->gow78&8191)>>7))ctx->load78+=live_effect(instr);
+   /* remove from depth list:
+    */
+   list_delinit(&instr->node);
+""")
+replace_ir("ir3_sched.c",r"""    * liveness rules. Upper fields weight live values, delays and loads. */
+   /* Keep the next independent address chain ready while a small batch
+    * of reads is outstanding. Prefer freeing values once the batch fills. */
+   if(ctx->batch71){
+      unsigned mode=ctx->batch71-1;
+      unsigned pending=ctx->sy_index-ctx->first_outstanding_sy_index;
+""",r"""    * liveness rules. Upper fields weight live values, delays and loads. */
+   /* Keep the next independent address chain ready while a small batch
+    * of reads is outstanding. Prefer freeing values once the batch fills. */
+   /* Before RA, constrain live values while issuing independent reads.
+    * Bits 1..6 select priority, 7..12 the target live scalar count in
+    * pairs, 19..21 the issue phase. A zero mode preserves the old path. */
+   const unsigned search78=ctx->ir->gow78;
+   unsigned phase78=(search78>>19)&7;
+   unsigned m79=search78>>22;
+   bool pick78=!phase78 ||
+         (phase78==1 && ctx->remaining_tex) ||
+         (phase78==2 && !ctx->remaining_tex) ||
+         (phase78==3 && ctx->sy_index==0) ||
+         (phase78==4 && ctx->sy_index>0) ||
+         (phase78==5 && ctx->remaining_tex>2) ||
+         (phase78==6 && ctx->sy_delay) ||
+         (phase78==7 && !ctx->sy_delay);
+   if(ctx->main78 && pick78 && ((search78&8191)>>1)) {
+      unsigned policy=(search78&8191)>>1;
+      unsigned pending=ctx->sy_index-ctx->first_outstanding_sy_index;
+      int64_t best=INT64_MIN;
+      foreach_sched_node(n,&ctx->dag->heads) {
+         struct ir3_instruction *i=n->instr;
+         if(n->output||!check_instr(ctx,notes,i))continue;
+         if(writes_addr0(i)&&ctx->addr0)continue;
+         if(writes_addr1(i)&&ctx->addr1)continue;
+         int live=live_effect(i);
+         int wait=sched_check_src_cond(i,is_outstanding_sy,ctx)?ctx->sy_delay:0;
+         int ss=sched_check_src_cond(i,is_outstanding_ss,ctx)?ctx->ss_delay:0;
+         int fetch=is_sy_producer(i);
+         unsigned target=(policy&3)*3+3;
+         int ready=0;
+         util_dynarray_foreach(&n->dag.edges, struct dag_edge, edge) {
+            struct ir3_sched_node *child=(struct ir3_sched_node*)edge->child;
+            if(child->dag.parent_count==1)ready+=is_sy_producer(child->instr)?16:1;
+         }
+         int64_t score=(int)n->max_delay - live*((policy&4)?48:8) + ready*((policy&8)?8:0);
+         score-=(int)node_delay(ctx,n)*((policy&16)?32:4);
+         if(pending>=target)score+=fetch?-1500:(live<0?250:0);
+         else if(fetch)score+=pending?700:((policy&32)?0:140);
+         score-=ss*12;
+         if(wait)score-=pending>=target?wait:wait*32;
+         if(m79){
+            if((m79&1)&&n->next_fetch79&&n->next_fetch79<=6&&pending<target)
+               score+=64*(7-(int)n->next_fetch79);
+            if(m79&2)score-=MAX2(ss,wait)*80;
+            if(m79&4)score-=live*80;
+            if(m79&8)score-=(int)node_delay(ctx,n)*100;
+            if((m79&16)&&is_ss_producer(i))score+=ctx->ss_delay?240:100;
+            if((m79&32)&&fetch)score-=pending?480:160;
+            if((m79&64)&&pending>0&&!wait&&live<=0)score+=336;
+            if((m79&128)&&is_meta(i))score-=100;
+            if((m79&256)&&fetch)score+=384;
+            if((m79&512)&&live>0&&!fetch)score-=500;
+         }
+         if((search78&8191)>>7) {
+            int cap=2*(int)((search78&8191)>>7);
+            int delta=MAX2(0,ctx->load78+live-cap)-MAX2(0,ctx->load78-cap);
+            score-=delta*1600;
+         }
+         if(!chosen||score>best){chosen=n;best=score;}
+      }
+      if(chosen)return chosen->instr;
+   }
+   if(ctx->batch71){
+      unsigned mode=ctx->batch71-1;
+      unsigned pending=ctx->sy_index-ctx->first_outstanding_sy_index;
+""")
+replace_ir("ir3_sched.c",r"""   util_dynarray_foreach (&n->dag.edges, struct dag_edge, edge) {
+      struct ir3_sched_node *child = (struct ir3_sched_node *)edge->child;
+      max_delay = MAX2(child->max_delay, max_delay);
+   }
+
+   n->max_delay = MAX2(n->max_delay, max_delay + n->delay);
+""",r"""   util_dynarray_foreach (&n->dag.edges, struct dag_edge, edge) {
+      struct ir3_sched_node *child = (struct ir3_sched_node *)edge->child;
+      max_delay = MAX2(child->max_delay, max_delay);
+      const unsigned k=is_sy_producer(child->instr)?1:child->next_fetch79+1;
+      if((k==1?is_sy_producer(child->instr):true)&&(!n->next_fetch79||n->next_fetch79>k))
+         n->next_fetch79=k;
+   }
+
+   n->max_delay = MAX2(n->max_delay, max_delay + n->delay);
+""")
+replace_ir("ir3_sched.c",r"""sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+{
+   ctx->block = block;
+
+   /* addr writes are per-block: */
+   ctx->addr0 = NULL;
+""",r"""sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+{
+   ctx->block = block;
+   ctx->load78=0;
+   if(ctx->ir->gow78 && block==ir3_after_preamble(ctx->ir))ctx->main78=true;
+
+   /* addr writes are per-block: */
+   ctx->addr0 = NULL;
+""")
+replace_ir("ir3_sched.c",r"""}
+
+static void
+add_barrier_deps(struct ir3_block *block, struct ir3_instruction *instr)
+{
+   struct list_head *prev = instr->node.prev;
+   struct list_head *next = instr->node.next;
+
+   /* add dependencies on previous instructions that must be scheduled
+    * prior to the current instruction
+    */
+""",r"""}
+
+static void
+add_barrier_deps(struct ir3_block *block, struct ir3_instruction *instr, unsigned search78)
+{
+   struct list_head *prev = instr->node.prev;
+   struct list_head *next = instr->node.next;
+
+   /* Independent ISAM buffer reads need no ordering edge between
+    * them. Scan through the entire class on both sides: the usual
+    * transitive chain is no longer guaranteed. Retain all conflicts,
+    * explicit dependencies, RAW, WAR and WAW. */
+   /* add dependencies on previous instructions that must be scheduled
+    * prior to the current instruction
+    */
+""")
+replace_ir("ir3_sched.c",r"""         continue;
+
+      if (instr->barrier_class == pi->barrier_class) {
+         ir3_instr_add_dep(instr, pi);
+         break;
+      }
+
+""",r"""         continue;
+
+      if (instr->barrier_class == pi->barrier_class) {
+         if((search78&1) && instr->barrier_class==IR3_BARRIER_BUFFER_R &&
+             instr->opc==OPC_ISAM && pi->opc==OPC_ISAM && !depends_on(instr,pi))continue;
+         ir3_instr_add_dep(instr, pi);
+         if((search78&1) && instr->barrier_class==IR3_BARRIER_BUFFER_R)continue;
+         break;
+      }
+
+""")
+replace_ir("ir3_sched.c",r"""         continue;
+
+      if (instr->barrier_class == ni->barrier_class) {
+         ir3_instr_add_dep(ni, instr);
+         break;
+      }
+
+""",r"""         continue;
+
+      if (instr->barrier_class == ni->barrier_class) {
+         if((search78&1) && instr->barrier_class==IR3_BARRIER_BUFFER_R &&
+             ni->opc==OPC_ISAM && instr->opc==OPC_ISAM && !depends_on(ni,instr))continue;
+         ir3_instr_add_dep(ni, instr);
+         if((search78&1) && instr->barrier_class==IR3_BARRIER_BUFFER_R)continue;
+         break;
+      }
+
+""")
+replace_ir("ir3_sched.c",r"""bool
+ir3_sched_add_deps(struct ir3 *ir)
+{
+   bool progress = false;
+
+   foreach_block (block, &ir->block_list) {
+      foreach_instr (instr, &block->instr_list) {
+         if (instr->barrier_class) {
+            add_barrier_deps(block, instr);
+            progress = true;
+         }
+
+""",r"""bool
+ir3_sched_add_deps(struct ir3 *ir)
+{
+   bool main78=false;
+   bool progress = false;
+
+   foreach_block (block, &ir->block_list) {
+      if(ir->gow78 && block==ir3_after_preamble(ir))main78=true;
+      foreach_instr (instr, &block->instr_list) {
+         if (instr->barrier_class) {
+            add_barrier_deps(block, instr, main78?ir->gow78:0);
+            progress = true;
+         }
+
+""")
+replace_ir("ir3_postsched.c",r""" */
+
+struct ir3_postsched_ctx {
+   struct ir3 *ir;
+
+   struct ir3_shader_variant *v;
+""",r""" */
+
+struct ir3_postsched_ctx {
+   bool main78;
+   struct ir3 *ir;
+
+   struct ir3_shader_variant *v;
+""")
+replace_ir("ir3_postsched.c",r"""   /* Reward critical paths and newly unlocked consumers, while
+    * accounting for mandatory delays and outstanding asynchronous work.
+    * Sync flags were computed for every ready node above. */
+   const struct gow53_policy *policy=gow53_policy_for(ctx->v->shader_options.gow53);
+   const unsigned input52=policy->inputs, cost52=policy->expensive, soft52=policy->penalty;
+   if(input52>=3) {
+""",r"""   /* Reward critical paths and newly unlocked consumers, while
+    * accounting for mandatory delays and outstanding asynchronous work.
+    * Sync flags were computed for every ready node above. */
+   const unsigned search78=ctx->ir->gow78;
+   if (ctx->main78 && !ctx->v->binning_pass && ((search78 >> 13) & 63u)) {
+      unsigned mode = (search78 >> 13) & 63u;
+      int64_t best = INT64_MIN;
+      foreach_sched_node(n, &ctx->dag->heads) {
+         int ready=0;
+         util_dynarray_foreach (&n->dag.edges, struct dag_edge, edge) {
+            struct ir3_postsched_node *child=(struct ir3_postsched_node*)edge->child;
+            if (child->dag.parent_count==1) ready+=is_sy_producer(child->instr)?8:2;
+            else if(child->dag.parent_count==2) ready++;
+         }
+         int ss=has_ss_src(n->instr)?bd->ss_delay:0;
+         int sy=has_sy_src(n->instr)?bd->sy_delay:0;
+         int64_t score=(int64_t)n->max_delay*((mode&1)?1:4) + ready*((mode&2)?4:0);
+         score-=(int64_t)n->delay*((mode&4)?512:28);
+         score-=ss*((mode&8)?12:96)+sy*((mode&16)?48:10);
+         if(is_sy_producer(n->instr))score+=bd->sy_delay?256:((mode&32)?-16:80);
+         if(is_ss_producer(n->instr))score+=bd->ss_delay?48:((mode&32)?-16:12);
+         if(!chosen||score>best){best=score;chosen=n;}
+      }
+      if(chosen)return chosen->instr;
+   }
+   const struct gow53_policy *policy=gow53_policy_for(ctx->v->shader_options.gow53);
+   const unsigned input52=policy->inputs, cost52=policy->expensive, soft52=policy->penalty;
+   if(input52>=3) {
+""")
+replace_ir("ir3_postsched.c",r"""sched_block(struct ir3_postsched_ctx *ctx, struct ir3_block *block)
+{
+   ctx->block = block;
+   struct ir3_postsched_block_data *bd =
+      rzalloc(ctx->mem_ctx, struct ir3_postsched_block_data);
+   block->data = bd;
+""",r"""sched_block(struct ir3_postsched_ctx *ctx, struct ir3_block *block)
+{
+   ctx->block = block;
+   if(ctx->ir->gow78 && block==ir3_after_preamble(ctx->ir))ctx->main78=true;
+   struct ir3_postsched_block_data *bd =
+      rzalloc(ctx->mem_ctx, struct ir3_postsched_block_data);
+   block->data = bd;
+""")

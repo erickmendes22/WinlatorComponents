@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import json, sys, zipfile, hashlib, struct
 from pathlib import Path
-profile = sys.argv[3:] in (['--profile'], ['--gow72'])
+profile = sys.argv[3:] in (['--profile'], ['--gow73'])
 recipe, out = map(Path,sys.argv[1:3])
 candidates = list(recipe.rglob("Turnip_*A8xx-Patched.zip"))
 assert len(candidates)==1, candidates
@@ -33,9 +33,9 @@ if profile:
     assert b"GOW54 UBWC" in binary
     assert b"GOW55 UCHE" in binary and b"GOW55 NIR policy=" in binary
     assert b"GOW61 compiler" in binary and b"GOW62 compiler" in binary
-    meta.update(packageVersion="GOW72", name="Turnip V41 GOW2018 R72 G8",
-                description="Mesa da3f9ea A8xx. GOW2018 R72 test based on R71. Guarded compute parameters, contiguous copies and conservative stage masks. Original resolution and precision.")
-target = out / ("Turnip_V41_GOW2018_R72.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
+    meta.update(packageVersion="GOW73", name="Turnip V41 GOW2018 R73 G8",
+                description="Mesa da3f9ea A8xx. GOW2018 R73 test based on R71. IR3 scheduling, pressure-aware buffer reads and late shader optimization for MRT5 and compute. Original resolution and precision.")
+target = out / ("Turnip_V41_GOW2018_R73.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))
     z.writestr("libvulkan_freedreno.so",binary)
