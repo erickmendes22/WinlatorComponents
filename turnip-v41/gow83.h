@@ -4,6 +4,8 @@
 #include <map>
 #include <set>
 #include <functional>
+extern "C" void tu_gow83_lower(nir_shader *, unsigned);
+
 namespace gow83 {
 namespace window {
 static bool eligible82(nir_instr*i,bool tex){
