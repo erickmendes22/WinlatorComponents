@@ -33,8 +33,9 @@ if profile:
     assert b"GOW54 UBWC" in binary
     assert b"GOW55 UCHE" in binary and b"GOW55 NIR policy=" in binary
     assert b"GOW61 compiler" in binary and b"GOW62 compiler" in binary
-    meta.update(packageVersion="GOW73", name="Turnip V41 GOW2018 R73 G8",
-                description="Mesa da3f9ea A8xx. GOW2018 R73 test based on R71. IR3 scheduling, pressure-aware buffer reads and late shader optimization for MRT5 and compute. Original resolution and precision.")
+    assert b"GOW83 IR3 selected" in binary and b"GOW2018_IR3_83" in binary
+    meta.update(packageVersion="GOW73-135", name="Turnip V41 GOW2018 R73 + R135 G8",
+                description="Mesa da3f9ea A8xx. GOW2018 R73 with R135 integration. Adaptive MRT5 probes and guarded IR3 alternatives for vertex and compute. Original resolution and precision.")
 target = out / ("Turnip_V41_GOW2018_R73.zip" if profile else "Turnip_V41_Elden_Ring_ER11.zip")
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("meta.json",json.dumps(meta,indent=2))

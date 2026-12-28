@@ -12,7 +12,7 @@ p=root/'tu_autotune.cc'
 s='#include "gow49.h"\n'+p.read_text()
 s=change(s,'   std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */',
 '''   std::atomic<unsigned> gow49_family{0};
-   std::atomic<bool> thin59{false};
+   std::atomic<unsigned> probe_divisor128{1};
    std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */''')
 s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);',
 '''   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
@@ -21,10 +21,11 @@ s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
       static thread_local unsigned seen49;
       const auto &sp49 = pass->subpasses[0];
       if (++seen49 <= 8 || (seen49 & 8191u) == 0)
-         fprintf(stderr, "GOW49 MRT5 seen=%u draws=%u attachments=%u slots=%u unused=%d ds=%u feedback=%d\\n",
+         fprintf(stderr, "GOW49 MRT5 seen=%u draws=%u attachments=%u slots=%u unused=%d ds=%u feedback=%d extent=%ux%u\\n",
                  seen49,rp_state->drawcall_count,pass->attachment_count,sp49.resolve_count,
                  int(gow49::unused_slots(sp49.resolve_attachments,sp49.resolve_count)),
-                 sp49.depth_stencil_attachment.attachment,int(sp49.feedback_loop_color || sp49.feedback_loop_ds));
+                 sp49.depth_stencil_attachment.attachment,int(sp49.feedback_loop_color || sp49.feedback_loop_ds),
+                 unsigned(framebuffer->width),unsigned(framebuffer->height));
    }
    if (can_early_return && config.is_enabled(algorithm::PROFILED) &&
        !cmd_state->per_layer_render_area && pass->subpass_count == 1 &&
@@ -47,21 +48,24 @@ s=change(s,'   rp_history &history = *history_handle;',
    if (family49) {
       history.gow49_family.store(family49, std::memory_order_relaxed);
       static thread_local unsigned batches49[6]{};
-      if ((++batches49[family49] & 8191u) == 1)
+      if ((++batches49[family49] & 8191u) == 1) {
+         if (family49==5)
+            fprintf(stderr,"GOW128 MRT5 eligible surface=%ux%u draws=%u\\n",
+                    unsigned(framebuffer->width),unsigned(framebuffer->height),rp_state->drawcall_count);
          fprintf(stderr,"GOW49 fix1 target=%u eligible=%u draws=%u hash=%llx\\n",
                  family49,batches49[family49],rp_state->drawcall_count,(unsigned long long)history.hash);
+      }
    }''')
 s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);',
 '''         unsigned family49 = history.gow49_family.load(std::memory_order_relaxed);
-         bool confident59 = false;
+         unsigned divisor128 = 1;
          if (family49 && !locked && !immediate && sysmem_ema.count >= 8 && gmem_ema.count >= 8) {
             sysmem_prob = gow49::probability(sysmem_prob, sysmem_ema.get(), gmem_ema.get(),
                                              sysmem_ema.count, gmem_ema.count);
             sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
                 gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
-            confident59 = family49==5 && sysmem_prob==99 && sysmem_ema.get()>0 &&
-               gmem_ema.get()>sysmem_ema.get() &&
-               gmem_ema.get()-sysmem_ema.get()>sysmem_ema.get()/4;
+            divisor128 = gow49::probe_divisor128(family49,sysmem_prob,sysmem_ema.get(),
+               gmem_ema.get(),sysmem_ema.count,gmem_ema.count);
             static thread_local unsigned reports49[6]{};
             unsigned seq49 = ++reports49[family49];
             if (seq49 <= 8 || (seq49 & 2047u) == 0)
@@ -70,28 +74,47 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
                        (unsigned long long)ticks_to_us(sysmem_ema.get()),
                        (unsigned long long)ticks_to_us(gmem_ema.get()),sysmem_prob);
          }
-         history.thin59.store(confident59, std::memory_order_relaxed);
+         history.probe_divisor128.store(divisor128, std::memory_order_relaxed);
          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
 s=change(s,'         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_probability;',
 '''         const auto roll59 = draw;
          bool select_sysmem = (roll59 % PROBABILITY_MAX) < l_sysmem_probability;
+         bool omit128 = false;
          if (history.gow49_family.load(std::memory_order_relaxed)==5) {
             static thread_local unsigned passes59, eligible59, avoided59, tiles59;
+            static thread_local unsigned strong128, saved128, timers128;
+            const auto divisor128 = history.probe_divisor128.load(std::memory_order_relaxed);
             ++passes59;
-            if (l_sysmem_probability==99 && history.thin59.load(std::memory_order_relaxed)) {
+            if (l_sysmem_probability==99 && divisor128>1) {
                ++eligible59;
-               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 4) != 0) {
+               strong128 += divisor128 == 8;
+               if (skip_timer) {
+                  omit128 = gow49::omit_extra128(l_sysmem_probability,divisor128,
+                                                 roll59,PROBABILITY_MAX);
+                  timers128 += omit128;
+               }
+               if (!select_sysmem && gow49::skip_probe128(l_sysmem_probability,divisor128,
+                                                           roll59,PROBABILITY_MAX)) {
+                  saved128 += (roll59 / PROBABILITY_MAX) % 4 == 0;
                   ++avoided59;
                   select_sysmem=true;
                }
             }
             tiles59+=!select_sysmem;
             if (passes59==2048) {
-               fprintf(stderr,"GOW59D_MRT5 passes=%u eligible=%u avoided=%u tiles=%u\\n",
-                       passes59,eligible59,avoided59,tiles59);
+               fprintf(stderr,"GOW59D_MRT5 passes=%u eligible=%u avoided=%u tiles=%u strong128=%u extra128=%u timers128=%u\\n",
+                       passes59,eligible59,avoided59,tiles59,strong128,saved128,timers128);
+               strong128=saved128=timers128=0;
                passes59=eligible59=avoided59=tiles59=0;
             }
          }''')
+# Reuse the ER11 internal timer path only for eligible reduced MRT5 passes.
+# Keep the original resolution checks for all other passes and applications.
+s=change(s,'       ((framebuffer->width == 1280 && framebuffer->height == 720) ||',
+        '''       ((framebuffer->width == 1280 && framebuffer->height == 720) ||
+        (family49 == 5 && gow49::reduced131(framebuffer->width, framebuffer->height)) ||''')
+s=change(s,'*skip_timer = er11_skip_internal_timer(l_sysmem_probability, draw);',
+          '*skip_timer = omit128 || er11_skip_internal_timer(l_sysmem_probability, draw);')
 p.write_text(s)
 
 def insert53(name,old,new):
@@ -188,16 +211,19 @@ p.write_text(s)
 
 # Report the final FDL decision, including layouts demoted by hardware checks.
 insert53('tu_image.cc','      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);',
-r'''      if (pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height == 720 &&
+r'''      if (((pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height == 720) ||
+           (pCreateInfo->extent.width == 960 && pCreateInfo->extent.height == 540)) &&
           (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
           (pCreateInfo->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)) {
-         static thread_local unsigned images54;
+         static thread_local unsigned counts128[2];
+         auto &images54 = counts128[pCreateInfo->extent.width == 960];
          if (++images54 <= 64 || (images54 & 255u) == 0) {
             const VkImageFormatListCreateInfo *list54 =
                vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
-            fprintf(stderr, "GOW54 UBWC image=%u fmt=%u views=%u enabled=%d usage=%x\n",
+            fprintf(stderr, "GOW54 UBWC image=%u fmt=%u views=%u enabled=%d usage=%x extent=%ux%u\n",
                     images54, unsigned(pCreateInfo->format), list54 ? list54->viewFormatCount : 0,
-                    int(fdl_ubwc_enabled(layout, 0)), unsigned(pCreateInfo->usage));
+                    int(fdl_ubwc_enabled(layout, 0)), unsigned(pCreateInfo->usage),
+                    unsigned(pCreateInfo->extent.width), unsigned(pCreateInfo->extent.height));
          }
       }
       if (TU_DEBUG(LAYOUT))
@@ -634,7 +660,7 @@ replace_ir('ir3_disk_cache.cpp','                     sizeof(shader->options.gow
            """                     sizeof(shader->options.gow53));
    _mesa_blake3_update(&ctx, &shader->options.gow78, sizeof(shader->options.gow78));
    _mesa_blake3_update(&ctx, &shader->options.gow79, sizeof(shader->options.gow79));""")
-for name in ('gow78.h','end78.h'):
+for name in ('gow78.h','end78.h','gow83.h'):
     copyfile(Path(__file__).with_name(name),root/name)
 for name in ('gow60.h','gow62.h','gow66.h'):
     header=root/name
@@ -643,7 +669,7 @@ for name in ('gow60.h','gow62.h','gow66.h'):
     header.write_text(a.replace('ir3_shader_create_variant(','gow78::capture('))
 p=root/'tu_shader.cc'
 s=change(p.read_text(),'#include "gow60.h"','#include "gow78.h"\n#include "gow60.h"')
-s=change(s,'#include "gow66.h"','#include "gow66.h"\n#include "end78.h"')
+s=change(s,'#include "gow66.h"','#include "gow66.h"\n#include "gow83.h"\n#include "end78.h"')
 anchor='   struct ir3_shader *ir3_shader =\n      ir3_shader_from_nir(dev->compiler, nir, &options);'
 s=change(s,anchor, """   gow78::Scope scope78(nir,profile61 && !executable_info &&
       !std::getenv("GOW61_DISABLE_SEARCH") && !std::getenv("GOW62_DISABLE_WORK"));
@@ -656,9 +682,9 @@ s=change(s,anchor,anchor+"""
 p.write_text(s)
 copyfile(Path(__file__).with_name('late79.h'),ir/'late79.h')
 anchor79='void\nir3_nir_lower_variant(struct ir3_shader_variant *so,'
-replace_ir('ir3_nir.c',anchor79,'#include "late79.h"\n\n'+anchor79)
+replace_ir('ir3_nir.c',anchor79,'#include "late79.h"\nextern void tu_gow83_lower(nir_shader *, unsigned) __attribute__((weak));\n\n'+anchor79)
 anchor79='   nir_sweep(s);\n}\n\nbool\nir3_get_driver_param_info('
-replace_ir('ir3_nir.c',anchor79,'   nir_sweep(s);\n   if (!so->binning_pass && so->shader_options.gow79)\n      gow79_late(s, so->shader_options.gow79);\n}\n\nbool\nir3_get_driver_param_info(')
+replace_ir('ir3_nir.c',anchor79,'   nir_sweep(s);\n   if (!so->binning_pass && so->shader_options.gow79)\n      {\n         unsigned mode = so->shader_options.gow79;\n         if (mode & 65535u) gow79_late(s, mode & 65535u);\n         if ((mode >> 16) && tu_gow83_lower) tu_gow83_lower(s, mode >> 16);\n      }\n}\n\nbool\nir3_get_driver_param_info(')
 # Local scheduling edits
 replace_ir("ir3_sched.c",r"""   bool two_samples;
    unsigned latency75;

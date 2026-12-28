@@ -2,7 +2,22 @@
 #include "gow49.h"
 #include <cassert>
 #include <cstdio>
-int main() {
+#include <initializer_list>
+int main(int argc, char **argv) {
+   // Run with no arguments for stock, "game" for the companion profile,
+   // "legacy" to exercise both independent fallback switches.
+   const bool game = argc > 1;
+   const bool legacy = game && argv[1][0] == 'l';
+   if (game) setenv("GOW2018_HDR_PIPELINE","1",1);
+   else unsetenv("GOW2018_HDR_PIPELINE");
+   if (legacy) {
+      setenv("GOW128_NO_MRT540","1",1);
+      setenv("GOW128_NO_SPARSE_PROBES","1",1);
+   } else {
+      unsetenv("GOW128_NO_MRT540");
+      unsetenv("GOW128_NO_SPARSE_PROBES");
+   }
+   const bool active = game && !legacy;
    using namespace gow49;
    struct Slot { uint32_t attachment; };
    Slot slots[6];
@@ -20,7 +35,46 @@ int main() {
    assert(!family(8,1280,720,1,4,6,12));
    assert(!family(8,1280,720,2,5,6,12));
    assert(!family(8,1280,720,1,5,5,12));
-   assert(!family(8,960,540,1,5,6,12));
+   assert(family(8,960,540,1,5,6,12)==(active?5u:0u));
+   assert(!family(8,960,540,1,0,1,12));
+   assert(!family(8,960,540,1,5,6,4));
+   assert(!family(8,960,540,2,5,6,5));
+   assert(!family(8,960,540,1,4,6,5));
+   assert(!family(8,960,540,1,5,5,5));
+   for(unsigned w : {640u, 754u, 854u, 960u}) {
+      unsigned h = w == 640 ? 360 : w == 754 ? 424 : w == 854 ? 480 : 540;
+      assert(family(8,w,h,1,5,6,5)==(active ? 5u : 0u));
+      assert(!family(8,w,h,1,0,1,5));
+      assert(!family(8,w,h,1,5,5,5));
+      assert(!family(8,w,h+1,1,5,6,5));
+      assert(!family(7,w,h,1,5,6,5));
+   }
+   assert(!family(8,752,424,1,5,6,5));
+   assert(!family(8,960,544,1,5,6,5));
+   assert(!family(7,960,540,1,5,6,5));
+   assert(probe_divisor128(5,99,100,300,7,16)==1);
+   assert(probe_divisor128(5,99,100,300,16,7)==1);
+   assert(probe_divisor128(5,99,100,300,16,15)==4);
+   assert(probe_divisor128(5,99,100,125,16,16)==1);
+   assert(probe_divisor128(5,99,100,200,16,16)==4);
+   assert(probe_divisor128(1,99,100,300,16,16)==1);
+   assert(probe_divisor128(5,99,0,300,16,16)==1);
+   assert(probe_divisor128(5,99,300,100,16,16)==1);
+   const auto d = probe_divisor128(5,99,100,201,16,16);
+   assert(d==(active?8u:4u));
+   unsigned probes=0,timed=0;
+   for(unsigned roll=0;roll<1600;roll++) {
+      const bool alternative=roll%100==99;
+      if (alternative && !skip_probe128(99,d,roll,100)) ++probes;
+      const bool omit=omit_extra128(99,d,roll,100);
+      assert(!alternative || !omit);
+      if (!alternative && (roll/100)%8==0 && !omit) ++timed;
+      for(unsigned prob: {0u,1u,95u,98u,100u}) {
+         assert(!skip_probe128(prob,d,roll,100));
+         assert(!omit_extra128(prob,d,roll,100));
+      }
+   }
+   assert(probes==(active?2u:4u) && timed==(active?99u:198u));
    assert(!family(7,1280,720,1,5,6,12));
    assert(distance(11,6,2)==4 && distance(11,9,2)==4 && distance(14,6,2)==4);
    assert(distance(10,3,2)==128 && !distance(10,3,1) && !distance(13,6,2));

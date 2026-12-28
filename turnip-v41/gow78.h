@@ -342,6 +342,41 @@ struct Record {
  ir3_shader_options opt;
  unsigned mode, late;
 };
+struct Variant83 { const char* source; unsigned mode; };
+static constexpr Variant83 variants83[]={
+ {"1caed06c32b070d3280e270e24c2a8e04df61754e9f70479ba58779ff228d3ec-4", 85},
+ {"1d51d4e1a39ddd012711d9e79c3d0887eebf0a70e7edee1893702f68570e620f-0", 260},
+ {"243204a15ecc85fc9a675977c6befb6b5f53789a7c57e5c6ae1be28e2b9dc658-0", 257},
+ {"28b4ed368cfb0f771bfd8e1f6ed898610822ea226757c34ffd65563c6ead51de-5", 3},
+ {"3cae406e17658e43af7070325524e4a5fc21c305f253967f401c71b22270bd54-4", 42},
+ {"3e2f0e88d00db81133e47409420cf0b3b336ed341ff87747317b95280035541d-4", 42},
+ {"3f2b9265ed5ed577ab04adb472b1cb6a19be62ac73549f9d2dccff555eec6f90-4", 5},
+ {"47820629e69e5a0c85b6247567ef6d963925ec8ce949024817aad9066c507f81-5", 514},
+ {"49e8c6db495b0b7789477e255912c8ea68ef58f018489e3827717cbfca11ff5f-0", 28},
+ {"4b41412207fffccc5982d76b4d496fab61ef3607b7d7d94d6705fe24c2f43a6d-0", 879},
+ {"4d140902bdbc6400fe52a0ed834542aa53df8d7b5237d84a1001e51fede7b9ca-4", 529},
+ {"4d20bfd6b834352b22dab67971736496521fb51608a4e23d9305f915b6568889-4", 21},
+ {"62ca1659a2abbc12405549fa6ee34f0313915fd073bc52060437c342aad40740-4", 87},
+ {"6e75727cc4d2801a0bc36cb8b0b75dc7d153bb6ee73764f4649b83df018e35c5-4", 85},
+ {"725a39f83f816717a16e8fee961c042f1f0f2958b7ecae8243d4d8e38eb9778e-0", 258},
+ {"76e62d3a51693d2574fea901bb911cddae09c23ac3012903a2936d22bbc89864-4", 47},
+ {"76f3f6a372a15b1f01ec6a0d2785c13c8469721420da4208cc532bf6e7abf175-0", 258},
+ {"7bf4fc530d04da2540987fd30773df289fac8187d4a803e28f51304403c210e1-5", 40},
+ {"7e5829780290c44790b462173ccfe6396d292957a8ed386f7027cc68656647c2-0", 73},
+ {"9460619ee784a1ecca0fe5dd1e999ff814e5154bf24a60a607d30bfb71a03d9e-0", 258},
+ {"9aaff2c7d583315cdd721a0c360bcd91c922ebef01acb833b6b7bfd1ae5bf007-0", 257},
+ {"9f5c2063ddb6b1941529804572252afce5d60992ad76fca107ed8fa663ae91ce-4", 13},
+ {"a5f86bfe8d698de82367073a27534781ffb9786bd7a0368de19cc9ada697fa57-5", 4},
+ {"aaf830bfe64a2de1c1ef19503f1bb2817fb948bb833bf624ae1eb76ea2bd1c58-5", 3},
+ {"bd00a70bab69b2367d1c744348060fa68052d6395a6d149d145aeb544c4375c1-0", 258},
+ {"c066ee80c4b041fff81242e42203b96e876096ba6b60d33eda68ea8cb467527f-0", 259},
+ {"d692276adc2a2b82c7d6e0e1b7f9c96a90929af78a5be7547dd133b5e9398e85-5", 3},
+ {"d82727c1ad9e8f1fab35427191f88c40e2e5008566822f44b6f2dd227bcfed5f-0", 259},
+ {"dc30d5c6a651aaeb16a5741478c1cf74be2ba4deacbd874f5176618b000d3f36-4", 43},
+ {"e586a5c525858d405fbb4882d10a6b64ef44ce9247b3e9b5e4ad23e7ddae946d-0", 27},
+ {"ec177bd19d3845ba2e6c498e89ec6315f062293f9c4a7acfc47bc3cf1b7fb363-0", 86},
+ {"f19c3bd650f46f17138666bc4463e4e4fa239d468617c44d9b3d5d0bf33beee3-4", 42},
+};
 struct Scope;
 static thread_local Scope* active=nullptr;
 // Keep the input only for the backend and statistics selected offline.
@@ -349,13 +384,19 @@ static thread_local Scope* active=nullptr;
 struct Scope {
  Scope *prev;
  const Rule *first=nullptr,*end=nullptr;
- std::vector<Record> records;
+ std::vector<Record> records, seeds83;
+ unsigned mode83=0;
  Scope(nir_shader*n,bool enable):prev(active){
    active=this;
    if(!enable || n->xfb_info || std::getenv("GOW78_DISABLE"))return;
    char key[68];
    for(unsigned i=0;i<32;i++)snprintf(key+2*i,3,"%02x",n->info.source_blake3[i]);
    snprintf(key+64,4,"-%u",unsigned(n->info.stage));
+   if(std::getenv("GOW2018_IR3_83")){
+     const auto it=std::lower_bound(std::begin(variants83),std::end(variants83),key,
+        [](const Variant83&r,const char*k){return strcmp(r.source,k)<0;});
+     if(it!=std::end(variants83)&&!strcmp(it->source,key))mode83=it->mode;
+   }
    first=std::lower_bound(std::begin(rules),std::end(rules),key,
       [](const Rule&r,const char*k){return strcmp(r.source,k)<0;});
    end=first;
@@ -363,9 +404,9 @@ struct Scope {
  }
  Scope(const Scope&)=delete;
  Scope &operator=(const Scope&)=delete;
- ~Scope(){active=prev;for(auto&r:records)if(r.n)ralloc_free(r.n);}
+ ~Scope(){active=prev;for(auto&r:seeds83)if(r.n)ralloc_free(r.n);for(auto&r:records)if(r.n)ralloc_free(r.n);}
 };
-static ir3_shader_variant* capture(ir3_shader*s,const ir3_shader_key*k,bool exec){
+static ir3_shader_variant* original78(ir3_shader*s,const ir3_shader_key*k,bool exec){
  Scope *p=active;
  if(!p||exec||p->first==p->end)return ir3_shader_create_variant(s,k,exec);
  const Rule*r=p->first;
@@ -385,6 +426,17 @@ static ir3_shader_variant* capture(ir3_shader*s,const ir3_shader_key*k,bool exec
    }
  }
  if(seed)ralloc_free(seed);
+ return v;
+}
+
+static ir3_shader_variant* capture(ir3_shader*s,const ir3_shader_key*k,bool exec){
+ auto*p=active;
+ if(!p||!p->mode83||exec)return original78(s,k,exec);
+ auto*seed=nir_shader_clone(nullptr,s->nir);
+ auto opt=s->options;
+ auto*v=original78(s,k,exec);
+ if(v&&seed)p->seeds83.push_back({v,v->shader_id,seed,opt,0,0});
+ else if(seed)ralloc_free(seed);
  return v;
 }
 }
