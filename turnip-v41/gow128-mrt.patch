@@ -1,5 +1,5 @@
 diff --git a/turnip-v41/apply_gow49.py b/turnip-v41/apply_gow49.py
-index 7ce20c7..28cefd2 100644
+index 7ce20c7..69b131d 100644
 --- a/turnip-v41/apply_gow49.py
 +++ b/turnip-v41/apply_gow49.py
 @@ -12,7 +12,7 @@ p=root/'tu_autotune.cc'
@@ -98,11 +98,11 @@ index 7ce20c7..28cefd2 100644
                 passes59=eligible59=avoided59=tiles59=0;
              }
           }''')
-+# Reuse the ER11 internal timer path only for eligible 540p MRT5 passes.
++# Reuse the ER11 internal timer path only for eligible reduced MRT5 passes.
 +# Keep the original resolution checks for all other passes and applications.
 +s=change(s,'       ((framebuffer->width == 1280 && framebuffer->height == 720) ||',
 +        '''       ((framebuffer->width == 1280 && framebuffer->height == 720) ||
-+        (family49 == 5 && framebuffer->width == 960 && framebuffer->height == 540) ||''')
++        (family49 == 5 && gow49::reduced131(framebuffer->width, framebuffer->height)) ||''')
 +s=change(s,'*skip_timer = er11_skip_internal_timer(l_sysmem_probability, draw);',
 +          '*skip_timer = omit128 || er11_skip_internal_timer(l_sysmem_probability, draw);')
  p.write_text(s)
@@ -133,7 +133,7 @@ index 7ce20c7..28cefd2 100644
        }
        if (TU_DEBUG(LAYOUT))
 diff --git a/turnip-v41/gow49.h b/turnip-v41/gow49.h
-index 9a52cc3..47884e0 100644
+index 9a52cc3..ab40d84 100644
 --- a/turnip-v41/gow49.h
 +++ b/turnip-v41/gow49.h
 @@ -1,6 +1,7 @@
@@ -144,12 +144,16 @@ index 9a52cc3..47884e0 100644
  
  namespace gow49 {
  // Dynamic rendering reserves a resolve slot per color. An unused slot is
-@@ -12,12 +13,29 @@ inline bool unused_slots(const Attachment* slots, unsigned count) {
+@@ -12,12 +13,33 @@ inline bool unused_slots(const Attachment* slots, unsigned count) {
        if (slots[i].attachment != UINT32_MAX) return false;
     return true;
  }
 +// Keep the original 720p policy available independently of the companion
 +// profile. Only opt the game's internal MRT5 surface into the same training.
++inline bool reduced131(unsigned w, unsigned h) {
++   return (w == 960 && h == 540) || (w == 854 && h == 480) ||
++          (w == 754 && h == 424) || (w == 640 && h == 360);
++}
 +inline bool game128() {
 +   const char *profile = std::getenv("GOW2018_HDR_PIPELINE");
 +   return profile && profile[0] == '1' && profile[1] == 0;
@@ -170,13 +174,13 @@ index 9a52cc3..47884e0 100644
 -      return 0;
 +   if (gen != 8 || layers != 1 || draws < 5) return 0;
 +   if (width != 1280 || height != 720) {
-+      if (width != 960 || height != 540 || colors != 5 || count != 6 || !enabled128())
++      if (!reduced131(width, height) || colors != 5 || count != 6 || !enabled128())
 +         return 0;
 +   }
     if (colors == 5 && count == 6) return 5;
     if (!colors && count == 1) return 1;
     return 0;
-@@ -40,6 +58,28 @@ inline unsigned mrt54(unsigned family, unsigned current, uint64_t sys, uint64_t
+@@ -40,6 +62,28 @@ inline unsigned mrt54(unsigned family, unsigned current, uint64_t sys, uint64_t
        return 99;
     return current;
  }
@@ -206,7 +210,7 @@ index 9a52cc3..47884e0 100644
  // and writing back entire tile sets. No change to load/store semantics.
  template<class Pass>
 diff --git a/turnip-v41/test_gow49.cpp b/turnip-v41/test_gow49.cpp
-index 5fe0863..b64686c 100644
+index 5fe0863..ad9afd4 100644
 --- a/turnip-v41/test_gow49.cpp
 +++ b/turnip-v41/test_gow49.cpp
 @@ -2,7 +2,22 @@
@@ -233,7 +237,7 @@ index 5fe0863..b64686c 100644
     using namespace gow49;
     struct Slot { uint32_t attachment; };
     Slot slots[6];
-@@ -20,7 +35,37 @@ int main() {
+@@ -20,7 +35,46 @@ int main() {
     assert(!family(8,1280,720,1,4,6,12));
     assert(!family(8,1280,720,2,5,6,12));
     assert(!family(8,1280,720,1,5,5,12));
@@ -244,6 +248,15 @@ index 5fe0863..b64686c 100644
 +   assert(!family(8,960,540,2,5,6,5));
 +   assert(!family(8,960,540,1,4,6,5));
 +   assert(!family(8,960,540,1,5,5,5));
++   for(unsigned w : {640u, 754u, 854u, 960u}) {
++      unsigned h = w == 640 ? 360 : w == 754 ? 424 : w == 854 ? 480 : 540;
++      assert(family(8,w,h,1,5,6,5)==(active ? 5u : 0u));
++      assert(!family(8,w,h,1,0,1,5));
++      assert(!family(8,w,h,1,5,5,5));
++      assert(!family(8,w,h+1,1,5,6,5));
++      assert(!family(7,w,h,1,5,6,5));
++   }
++   assert(!family(8,752,424,1,5,6,5));
 +   assert(!family(8,960,544,1,5,6,5));
 +   assert(!family(7,960,540,1,5,6,5));
 +   assert(probe_divisor128(5,99,100,300,7,16)==1);
