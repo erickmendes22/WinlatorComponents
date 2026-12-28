@@ -1,0 +1,274 @@
+diff --git a/turnip-v41/apply_gow49.py b/turnip-v41/apply_gow49.py
+index 7ce20c7..28cefd2 100644
+--- a/turnip-v41/apply_gow49.py
++++ b/turnip-v41/apply_gow49.py
+@@ -12,7 +12,7 @@ p=root/'tu_autotune.cc'
+ s='#include "gow49.h"\n'+p.read_text()
+ s=change(s,'   std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */',
+ '''   std::atomic<unsigned> gow49_family{0};
+-   std::atomic<bool> thin59{false};
++   std::atomic<unsigned> probe_divisor128{1};
+    std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */''')
+ s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);',
+ '''   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
+@@ -21,10 +21,11 @@ s=change(s,'   bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
+       static thread_local unsigned seen49;
+       const auto &sp49 = pass->subpasses[0];
+       if (++seen49 <= 8 || (seen49 & 8191u) == 0)
+-         fprintf(stderr, "GOW49 MRT5 seen=%u draws=%u attachments=%u slots=%u unused=%d ds=%u feedback=%d\\n",
++         fprintf(stderr, "GOW49 MRT5 seen=%u draws=%u attachments=%u slots=%u unused=%d ds=%u feedback=%d extent=%ux%u\\n",
+                  seen49,rp_state->drawcall_count,pass->attachment_count,sp49.resolve_count,
+                  int(gow49::unused_slots(sp49.resolve_attachments,sp49.resolve_count)),
+-                 sp49.depth_stencil_attachment.attachment,int(sp49.feedback_loop_color || sp49.feedback_loop_ds));
++                 sp49.depth_stencil_attachment.attachment,int(sp49.feedback_loop_color || sp49.feedback_loop_ds),
++                 unsigned(framebuffer->width),unsigned(framebuffer->height));
+    }
+    if (can_early_return && config.is_enabled(algorithm::PROFILED) &&
+        !cmd_state->per_layer_render_area && pass->subpass_count == 1 &&
+@@ -47,21 +48,24 @@ s=change(s,'   rp_history &history = *history_handle;',
+    if (family49) {
+       history.gow49_family.store(family49, std::memory_order_relaxed);
+       static thread_local unsigned batches49[6]{};
+-      if ((++batches49[family49] & 8191u) == 1)
++      if ((++batches49[family49] & 8191u) == 1) {
++         if (family49==5)
++            fprintf(stderr,"GOW128 MRT5 eligible surface=%ux%u draws=%u\\n",
++                    unsigned(framebuffer->width),unsigned(framebuffer->height),rp_state->drawcall_count);
+          fprintf(stderr,"GOW49 fix1 target=%u eligible=%u draws=%u hash=%llx\\n",
+                  family49,batches49[family49],rp_state->drawcall_count,(unsigned long long)history.hash);
++      }
+    }''')
+ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);',
+ '''         unsigned family49 = history.gow49_family.load(std::memory_order_relaxed);
+-         bool confident59 = false;
++         unsigned divisor128 = 1;
+          if (family49 && !locked && !immediate && sysmem_ema.count >= 8 && gmem_ema.count >= 8) {
+             sysmem_prob = gow49::probability(sysmem_prob, sysmem_ema.get(), gmem_ema.get(),
+                                              sysmem_ema.count, gmem_ema.count);
+             sysmem_prob = gow49::mrt54(family49, sysmem_prob, sysmem_ema.get(),
+                 gmem_ema.get(), sysmem_ema.count, gmem_ema.count);
+-            confident59 = family49==5 && sysmem_prob==99 && sysmem_ema.get()>0 &&
+-               gmem_ema.get()>sysmem_ema.get() &&
+-               gmem_ema.get()-sysmem_ema.get()>sysmem_ema.get()/4;
++            divisor128 = gow49::probe_divisor128(family49,sysmem_prob,sysmem_ema.get(),
++               gmem_ema.get(),sysmem_ema.count,gmem_ema.count);
+             static thread_local unsigned reports49[6]{};
+             unsigned seq49 = ++reports49[family49];
+             if (seq49 <= 8 || (seq49 & 2047u) == 0)
+@@ -70,28 +74,47 @@ s=change(s,'         sysmem_probability.store(sysmem_prob, std::memory_order_rel
+                        (unsigned long long)ticks_to_us(sysmem_ema.get()),
+                        (unsigned long long)ticks_to_us(gmem_ema.get()),sysmem_prob);
+          }
+-         history.thin59.store(confident59, std::memory_order_relaxed);
++         history.probe_divisor128.store(divisor128, std::memory_order_relaxed);
+          sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);''')
+ s=change(s,'         bool select_sysmem = (draw % PROBABILITY_MAX) < l_sysmem_probability;',
+ '''         const auto roll59 = draw;
+          bool select_sysmem = (roll59 % PROBABILITY_MAX) < l_sysmem_probability;
++         bool omit128 = false;
+          if (history.gow49_family.load(std::memory_order_relaxed)==5) {
+             static thread_local unsigned passes59, eligible59, avoided59, tiles59;
++            static thread_local unsigned strong128, saved128, timers128;
++            const auto divisor128 = history.probe_divisor128.load(std::memory_order_relaxed);
+             ++passes59;
+-            if (l_sysmem_probability==99 && history.thin59.load(std::memory_order_relaxed)) {
++            if (l_sysmem_probability==99 && divisor128>1) {
+                ++eligible59;
+-               if (!select_sysmem && ((roll59 / PROBABILITY_MAX) % 4) != 0) {
++               strong128 += divisor128 == 8;
++               if (skip_timer) {
++                  omit128 = gow49::omit_extra128(l_sysmem_probability,divisor128,
++                                                 roll59,PROBABILITY_MAX);
++                  timers128 += omit128;
++               }
++               if (!select_sysmem && gow49::skip_probe128(l_sysmem_probability,divisor128,
++                                                           roll59,PROBABILITY_MAX)) {
++                  saved128 += (roll59 / PROBABILITY_MAX) % 4 == 0;
+                   ++avoided59;
+                   select_sysmem=true;
+                }
+             }
+             tiles59+=!select_sysmem;
+             if (passes59==2048) {
+-               fprintf(stderr,"GOW59D_MRT5 passes=%u eligible=%u avoided=%u tiles=%u\\n",
+-                       passes59,eligible59,avoided59,tiles59);
++               fprintf(stderr,"GOW59D_MRT5 passes=%u eligible=%u avoided=%u tiles=%u strong128=%u extra128=%u timers128=%u\\n",
++                       passes59,eligible59,avoided59,tiles59,strong128,saved128,timers128);
++               strong128=saved128=timers128=0;
+                passes59=eligible59=avoided59=tiles59=0;
+             }
+          }''')
++# Reuse the ER11 internal timer path only for eligible 540p MRT5 passes.
++# Keep the original resolution checks for all other passes and applications.
++s=change(s,'       ((framebuffer->width == 1280 && framebuffer->height == 720) ||',
++        '''       ((framebuffer->width == 1280 && framebuffer->height == 720) ||
++        (family49 == 5 && framebuffer->width == 960 && framebuffer->height == 540) ||''')
++s=change(s,'*skip_timer = er11_skip_internal_timer(l_sysmem_probability, draw);',
++          '*skip_timer = omit128 || er11_skip_internal_timer(l_sysmem_probability, draw);')
+ p.write_text(s)
+ 
+ def insert53(name,old,new):
+@@ -188,16 +211,19 @@ p.write_text(s)
+ 
+ # Report the final FDL decision, including layouts demoted by hardware checks.
+ insert53('tu_image.cc','      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);',
+-r'''      if (pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height == 720 &&
++r'''      if (((pCreateInfo->extent.width == 1280 && pCreateInfo->extent.height == 720) ||
++           (pCreateInfo->extent.width == 960 && pCreateInfo->extent.height == 540)) &&
+           (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
+           (pCreateInfo->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)) {
+-         static thread_local unsigned images54;
++         static thread_local unsigned counts128[2];
++         auto &images54 = counts128[pCreateInfo->extent.width == 960];
+          if (++images54 <= 64 || (images54 & 255u) == 0) {
+             const VkImageFormatListCreateInfo *list54 =
+                vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
+-            fprintf(stderr, "GOW54 UBWC image=%u fmt=%u views=%u enabled=%d usage=%x\n",
++            fprintf(stderr, "GOW54 UBWC image=%u fmt=%u views=%u enabled=%d usage=%x extent=%ux%u\n",
+                     images54, unsigned(pCreateInfo->format), list54 ? list54->viewFormatCount : 0,
+-                    int(fdl_ubwc_enabled(layout, 0)), unsigned(pCreateInfo->usage));
++                    int(fdl_ubwc_enabled(layout, 0)), unsigned(pCreateInfo->usage),
++                    unsigned(pCreateInfo->extent.width), unsigned(pCreateInfo->extent.height));
+          }
+       }
+       if (TU_DEBUG(LAYOUT))
+diff --git a/turnip-v41/gow49.h b/turnip-v41/gow49.h
+index 9a52cc3..47884e0 100644
+--- a/turnip-v41/gow49.h
++++ b/turnip-v41/gow49.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ #include <cstdint>
++#include <cstdlib>
+ 
+ namespace gow49 {
+ // Dynamic rendering reserves a resolve slot per color. An unused slot is
+@@ -12,12 +13,29 @@ inline bool unused_slots(const Attachment* slots, unsigned count) {
+       if (slots[i].attachment != UINT32_MAX) return false;
+    return true;
+ }
++// Keep the original 720p policy available independently of the companion
++// profile. Only opt the game's internal MRT5 surface into the same training.
++inline bool game128() {
++   const char *profile = std::getenv("GOW2018_HDR_PIPELINE");
++   return profile && profile[0] == '1' && profile[1] == 0;
++}
++inline bool enabled128() {
++   static const bool on = game128() && !std::getenv("GOW128_NO_MRT540");
++   return on;
++}
++inline bool sparse128() {
++   static const bool on = game128() && !std::getenv("GOW128_NO_SPARSE_PROBES");
++   return on;
++}
+ // A target with one depth attachment or five colors and one depth attachment.
+ // Keep short passes on the original path. Do not alter explicit driver policy.
+ inline unsigned family(unsigned gen, unsigned width, unsigned height, unsigned layers,
+                        unsigned colors, unsigned count, unsigned draws) {
+-   if (gen != 8 || width != 1280 || height != 720 || layers != 1 || draws < 5)
+-      return 0;
++   if (gen != 8 || layers != 1 || draws < 5) return 0;
++   if (width != 1280 || height != 720) {
++      if (width != 960 || height != 540 || colors != 5 || count != 6 || !enabled128())
++         return 0;
++   }
+    if (colors == 5 && count == 6) return 5;
+    if (!colors && count == 1) return 1;
+    return 0;
+@@ -40,6 +58,28 @@ inline unsigned mrt54(unsigned family, unsigned current, uint64_t sys, uint64_t
+       return 99;
+    return current;
+ }
++// Called only for unlocked, non-immediate profiled passes. R59D kept
++// every fourth GMEM probe at 99%. Keep every eighth only for well sampled
++// histories where GMEM still takes more than twice the SYSMEM time.
++inline unsigned probe_divisor128(unsigned family, unsigned probability,
++                                 uint64_t sys, uint64_t tile, uint64_t ns, uint64_t nt) {
++   if (family != 5 || probability != 99 || ns < 8 || nt < 8 || !sys ||
++       tile <= sys || tile - sys <= sys / 4) return 1;
++   if (ns >= 16 && nt >= 16 && tile - sys > sys && sparse128()) return 8;
++   return 4;
++}
++inline bool skip_probe128(unsigned probability, unsigned divisor, uint64_t roll,
++                          unsigned scale) {
++   return probability == 99 && divisor > 1 && (roll / scale) % divisor != 0;
++}
++// Only suppress an extra internal timer on the dominant path. Keep all
++// alternate draws timed, including converted probes, and sample 1 in 16
++// ordinary SYSMEM draws instead of 1 in 8 in strongly converged mode.
++inline bool omit_extra128(unsigned probability, unsigned divisor, uint64_t roll,
++                          unsigned scale) {
++   return divisor == 8 && probability == 99 && roll % scale < probability &&
++          (roll / scale) % 16 == 8;
++}
+ // Keep preserved five-target passes in system memory to avoid reloading
+ // and writing back entire tile sets. No change to load/store semantics.
+ template<class Pass>
+diff --git a/turnip-v41/test_gow49.cpp b/turnip-v41/test_gow49.cpp
+index 5fe0863..b64686c 100644
+--- a/turnip-v41/test_gow49.cpp
++++ b/turnip-v41/test_gow49.cpp
+@@ -2,7 +2,22 @@
+ #include "gow49.h"
+ #include <cassert>
+ #include <cstdio>
+-int main() {
++#include <initializer_list>
++int main(int argc, char **argv) {
++   // Run with no arguments for stock, "game" for the companion profile,
++   // "legacy" to exercise both independent fallback switches.
++   const bool game = argc > 1;
++   const bool legacy = game && argv[1][0] == 'l';
++   if (game) setenv("GOW2018_HDR_PIPELINE","1",1);
++   else unsetenv("GOW2018_HDR_PIPELINE");
++   if (legacy) {
++      setenv("GOW128_NO_MRT540","1",1);
++      setenv("GOW128_NO_SPARSE_PROBES","1",1);
++   } else {
++      unsetenv("GOW128_NO_MRT540");
++      unsetenv("GOW128_NO_SPARSE_PROBES");
++   }
++   const bool active = game && !legacy;
+    using namespace gow49;
+    struct Slot { uint32_t attachment; };
+    Slot slots[6];
+@@ -20,7 +35,37 @@ int main() {
+    assert(!family(8,1280,720,1,4,6,12));
+    assert(!family(8,1280,720,2,5,6,12));
+    assert(!family(8,1280,720,1,5,5,12));
+-   assert(!family(8,960,540,1,5,6,12));
++   assert(family(8,960,540,1,5,6,12)==(active?5u:0u));
++   assert(!family(8,960,540,1,0,1,12));
++   assert(!family(8,960,540,1,5,6,4));
++   assert(!family(8,960,540,2,5,6,5));
++   assert(!family(8,960,540,1,4,6,5));
++   assert(!family(8,960,540,1,5,5,5));
++   assert(!family(8,960,544,1,5,6,5));
++   assert(!family(7,960,540,1,5,6,5));
++   assert(probe_divisor128(5,99,100,300,7,16)==1);
++   assert(probe_divisor128(5,99,100,300,16,7)==1);
++   assert(probe_divisor128(5,99,100,300,16,15)==4);
++   assert(probe_divisor128(5,99,100,125,16,16)==1);
++   assert(probe_divisor128(5,99,100,200,16,16)==4);
++   assert(probe_divisor128(1,99,100,300,16,16)==1);
++   assert(probe_divisor128(5,99,0,300,16,16)==1);
++   assert(probe_divisor128(5,99,300,100,16,16)==1);
++   const auto d = probe_divisor128(5,99,100,201,16,16);
++   assert(d==(active?8u:4u));
++   unsigned probes=0,timed=0;
++   for(unsigned roll=0;roll<1600;roll++) {
++      const bool alternative=roll%100==99;
++      if (alternative && !skip_probe128(99,d,roll,100)) ++probes;
++      const bool omit=omit_extra128(99,d,roll,100);
++      assert(!alternative || !omit);
++      if (!alternative && (roll/100)%8==0 && !omit) ++timed;
++      for(unsigned prob: {0u,1u,95u,98u,100u}) {
++         assert(!skip_probe128(prob,d,roll,100));
++         assert(!omit_extra128(prob,d,roll,100));
++      }
++   }
++   assert(probes==(active?2u:4u) && timed==(active?99u:198u));
+    assert(!family(7,1280,720,1,5,6,12));
+    assert(distance(11,6,2)==4 && distance(11,9,2)==4 && distance(14,6,2)==4);
+    assert(distance(10,3,2)==128 && !distance(10,3,1) && !distance(13,6,2));
