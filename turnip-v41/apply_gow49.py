@@ -973,3 +973,16 @@ replace_ir("ir3_postsched.c",r"""sched_block(struct ir3_postsched_ctx *ctx, stru
       rzalloc(ctx->mem_ctx, struct ir3_postsched_block_data);
    block->data = bd;
 """)
+
+# Mixed stage masks must not take the BR/BV shortcut just because
+# one bit matched. In particular, preserve indirect command ordering.
+p=root/'tu_cmd_buffer.cc'
+s=p.read_text()
+old="""       (b.srcStageMask & (war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                          VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                          VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {"""
+new="""       b.srcStageMask && !(b.srcStageMask &
+          ~(war | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT))) {"""
+p.write_text(change(s,old,new))
